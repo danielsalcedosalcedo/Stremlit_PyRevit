@@ -1,0 +1,32 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Nunito Sans", "Segoe UI", system-ui, sans-serif;
+  --color-canvas: #eef1f8;
+  --color-ink: #121c3a;
+  --color-muted: #66718c;
+  --color-line: #e4e8f2;
+  --color-brand: #0b6bb5;
+  --color-navy: #0a2a62;
+  --color-plan: #6c7b8e;
+  --color-ok: #2a7d4f;
+  --color-risk: #a5620a;
+  --color-late: #b42318;
+}
+
+body {
+  @apply bg-canvas text-ink font-sans antialiased;
+  font-variant-numeric: tabular-nums;
+}
+
+.card {
+  @apply rounded-xl border border-line bg-white shadow-[0_2px_10px_rgba(18,28,58,0.05)];
+}
+
+.control {
+  @apply w-full rounded-lg border border-line bg-white px-3 py-2 text-sm focus:outline-2 focus:outline-brand;
+}
+
+.btn {
+  @apply inline-flex cursor-pointer items-center gap-2 rounded-lg border border-line bg-white px-3 py-2 text-sm font-semibold hover:border-brand hover:text-brand;
+}
