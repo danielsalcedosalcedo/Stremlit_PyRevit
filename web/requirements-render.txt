@@ -1,5 +1,6 @@
 fastapi>=0.110
 uvicorn>=0.29
+streamlit>=1.28
 pandas>=2.0
 numpy>=1.24
 plotly>=7.0
