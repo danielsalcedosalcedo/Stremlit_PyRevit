@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: stremlit-pyrevit
+    env: python
+    region: ohio
+    plan: free
+    buildCommand: cd web/frontend && npm install && npm run build
+    startCommand: python -m uvicorn web.api:server --host 0.0.0.0 --port 8000
+    envVars:
+      - key: PYTHONUNBUFFERED
+        value: "1"
