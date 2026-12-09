@@ -4,3 +4,4 @@ pandas>=2.0
 numpy>=1.24
 plotly>=7.0
 openpyxl>=3.0
+ifcopenshell>=0.9
