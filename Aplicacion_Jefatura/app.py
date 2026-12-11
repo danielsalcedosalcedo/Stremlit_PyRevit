@@ -224,8 +224,7 @@ EEMM_IFC_DIRECTORY = ROOT_DIR / "data" / "Modelos IFC"
 # Electricidad, Alcantarillado, Aguas lluvias y PCI: avance BIM desde exportaciones PyRevit de la categoría Tuberías y tubos.
 ELECTRICIDAD_EXCEL_CANDIDATES = (ROOT_DIR / "data" / "programado" / "Electricidad_Avance.xlsx",)
 ELECTRICIDAD_PYREVIT_CANDIDATES = (
-    ROOT_DIR / "data" / "pyrevit_electricidad_tuberias.json",
-    ROOT_DIR / "data" / "pyrevit_electricidad_tuberias.csv",
+    ROOT_DIR / "data" / "pyrevit_tuberias_elementos_detallados.json",
 )
 # Alcantarillado y Aguas lluvias comparten la exportación PyRevit de tuberías sanitarias;
 # cada frente se separa por su red con `pyrevit_model_token` (campo modelo_origen: -ALC- / -ALL-).
