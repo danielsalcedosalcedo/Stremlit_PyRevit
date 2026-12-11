@@ -221,14 +221,17 @@ DEMOLICIONES_PYREVIT_CANDIDATES = (
 )
 HORMIGONES_PYREVIT_CANDIDATES = DEMOLICIONES_PYREVIT_CANDIDATES
 EEMM_IFC_DIRECTORY = ROOT_DIR / "data" / "Modelos IFC"
-# Electricidad, Sanitario y PCI: avance BIM desde exportaciones PyRevit de la categoría Tuberías y tubos.
+# Electricidad, Alcantarillado, Aguas lluvias y PCI: avance BIM desde exportaciones PyRevit de la categoría Tuberías y tubos.
 ELECTRICIDAD_EXCEL_CANDIDATES = (ROOT_DIR / "data" / "programado" / "Electricidad_Avance.xlsx",)
 ELECTRICIDAD_PYREVIT_CANDIDATES = (
     ROOT_DIR / "data" / "pyrevit_electricidad_tuberias.json",
     ROOT_DIR / "data" / "pyrevit_electricidad_tuberias.csv",
 )
-SANITARIO_EXCEL_CANDIDATES = (ROOT_DIR / "data" / "programado" / "Sanitario_Avance.xlsx",)
-SANITARIO_PYREVIT_CANDIDATES = (
+# Alcantarillado y Aguas lluvias comparten la exportación PyRevit de tuberías sanitarias;
+# cada frente se separa por su red con `pyrevit_model_token` (campo modelo_origen: -ALC- / -ALL-).
+ALCANTARILLADO_EXCEL_CANDIDATES = (ROOT_DIR / "data" / "programado" / "Alcantarillado_Avance.xlsx",)
+AGUAS_LLUVIAS_EXCEL_CANDIDATES = (ROOT_DIR / "data" / "programado" / "Aguas_lluvias_Avance.xlsx",)
+TUBERIAS_PYREVIT_CANDIDATES = (
     ROOT_DIR / "data" / "pyrevit_tuberias_elementos_detallados.json",
     ROOT_DIR / "data" / "pyrevit_sanitario_tuberias.json",
     ROOT_DIR / "data" / "pyrevit_sanitario_tuberias.csv",
@@ -262,7 +265,7 @@ def _load_ifc_data(
     )
 
 
-# Las hojas Datos de Electricidad, Sanitario y PCI usan EDT / Actividad / Inicio en lugar de ITEM / Nombre de tarea / Comienzo.
+# Las hojas Datos de Electricidad, Alcantarillado, Aguas lluvias y PCI usan EDT / Actividad / Inicio en lugar de ITEM / Nombre de tarea / Comienzo.
 _DATOS_RENAME = {"EDT": "ITEM", "Actividad": "Nombre de tarea", "Inicio": "Comienzo"}
 
 
@@ -864,11 +867,19 @@ FRENTES = {
         "dashboard_key": "electricidad",
         "forced_unit": "ml",
     },
-    "Sanitario": {
-        "excel_candidates": SANITARIO_EXCEL_CANDIDATES,
-        "pyrevit_candidates": SANITARIO_PYREVIT_CANDIDATES,
-        "dashboard_key": "sanitario",
+    "Alcantarillado": {
+        "excel_candidates": ALCANTARILLADO_EXCEL_CANDIDATES,
+        "pyrevit_candidates": TUBERIAS_PYREVIT_CANDIDATES,
+        "dashboard_key": "alcantarillado",
         "forced_unit": "ml",
+        "pyrevit_model_token": "-ALC-",
+    },
+    "Aguas lluvias": {
+        "excel_candidates": AGUAS_LLUVIAS_EXCEL_CANDIDATES,
+        "pyrevit_candidates": TUBERIAS_PYREVIT_CANDIDATES,
+        "dashboard_key": "aguas_lluvias",
+        "forced_unit": "ml",
+        "pyrevit_model_token": "-ALL-",
     },
     "PCI": {
         "excel_candidates": PCI_EXCEL_CANDIDATES,
@@ -1981,6 +1992,7 @@ def render_dashboard(
     view: str,
     forced_unit: str | None = None,
     ifc_directory: Path | None = None,
+    pyrevit_model_token: str | None = None,
 ) -> None:
     cutoff = date.today()
     frente_name = next((n for n, c in FRENTES.items() if c["dashboard_key"] == dashboard_key), dashboard_key)
@@ -2009,6 +2021,10 @@ def render_dashboard(
         tuple(path.stat().st_mtime for path in pyrevit_files),
         require_pyrevit=ifc_directory is None,
     )
+    if pyrevit_model_token and loaded["df_pyrevit"] is not None and "modelo_origen" in loaded["df_pyrevit"].columns:
+        # Solo los elementos de esta red (alcantarillado o aguas lluvias) del export compartido.
+        network_rows = loaded["df_pyrevit"]["modelo_origen"].astype(str).str.contains(pyrevit_model_token, regex=False)
+        loaded = {**loaded, "df_pyrevit": loaded["df_pyrevit"][network_rows].copy()}
     loaded_ifc_models: list[tuple[Path, dict]] = []
     if selected_ifc_files:
         for ifc_file in selected_ifc_files:
