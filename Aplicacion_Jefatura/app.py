@@ -237,8 +237,7 @@ TUBERIAS_PYREVIT_CANDIDATES = (
 )
 PCI_EXCEL_CANDIDATES = (ROOT_DIR / "data" / "programado" / "PCI_Avance.xlsx",)
 PCI_PYREVIT_CANDIDATES = (
-    ROOT_DIR / "data" / "pyrevit_pci_tuberias.json",
-    ROOT_DIR / "data" / "pyrevit_pci_tuberias.csv",
+    ROOT_DIR / "data" / "pyrevit_tuberias_elementos_detallados.json",
 )
 
 
