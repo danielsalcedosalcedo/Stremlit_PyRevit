@@ -1025,7 +1025,7 @@ def _gantt_figure(rows: pd.DataFrame, cutoff: date) -> go.Figure | None:
     labels = []
     for _, row in data.iterrows():
         text = f'{row["codigo"]}  {row["corto"]}'
-        labels.append(text if len(text) <= 52 else text[:51] + "…")
+        labels.append(text if len(text) <= 95 else text[:94] + "…")
     day_ms = 86_400_000
     spans = [((fin - inicio).days + 1) * day_ms for inicio, fin in zip(data["inicio"], data["fin"])]
     fig = go.Figure()
@@ -1058,7 +1058,7 @@ def _gantt_figure(rows: pd.DataFrame, cutoff: date) -> go.Figure | None:
         barmode="overlay", height=max(260, 70 + 26 * len(data)), margin=dict(l=10, r=20, t=40, b=30),
         legend=dict(orientation="h", y=-0.08, x=0), showlegend=True,
     )
-    fig.update_yaxes(autorange="reversed", automargin=True, tickfont=dict(size=11))
+    fig.update_yaxes(autorange="reversed", automargin=True, tickfont=dict(size=12))
     fig.update_xaxes(type="date", tickformat="%d-%b")
     return _theme_fig(fig)
 
