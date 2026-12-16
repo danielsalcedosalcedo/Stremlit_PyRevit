@@ -108,6 +108,45 @@ def ifc_fragment(frente: str, name: str):
         raise HTTPException(500, str(exc))
 
 
+# ── Last Planner (plan semanal GT-005.4) ───────────────────────────────────
+from web import last_planner  # noqa: E402
+
+_LP_EDITABLE = {"unidad", "responsable", "subcontrato", "cantidad_lp", "cantidad_realizada", "inicio_idx", "fin_idx", "causa"}
+
+
+@server.get("/api/lp")
+def lp_semana():
+    try:
+        return last_planner.obtener_semana()
+    except (FileNotFoundError, ValueError) as exc:
+        raise HTTPException(409, str(exc))
+
+
+@server.put("/api/lp/actividad/{act_id}")
+def lp_actualizar(act_id: str, cambios: dict):
+    semana = last_planner.obtener_semana()["semana"]
+    limpio = {k: v for k, v in cambios.items() if k in _LP_EDITABLE}
+    last_planner.actualizar_actividad(semana, act_id, limpio)
+    return {"ok": True}
+
+
+@server.post("/api/lp/actividad")
+def lp_agregar(datos: dict):
+    if not datos.get("frente") or not datos.get("actividad"):
+        raise HTTPException(422, "Falta el frente o el nombre de la actividad")
+    semana = last_planner.obtener_semana()["semana"]
+    return last_planner.agregar_actividad(semana, {
+        k: datos.get(k) for k in ("frente", "grupo", "actividad", "unidad", "responsable", "subcontrato", "cantidad_lp")
+    })
+
+
+@server.post("/api/lp/causa")
+def lp_causa(datos: dict):
+    semana = last_planner.obtener_semana()["semana"]
+    last_planner.agregar_causa(semana, str(datos.get("nombre", "")).strip())
+    return {"ok": True}
+
+
 _dist = Path(__file__).resolve().parent / "frontend" / "dist"
 if _dist.is_dir():
     server.mount("/", StaticFiles(directory=_dist, html=True), name="frontend")
