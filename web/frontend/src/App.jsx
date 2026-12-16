@@ -4,6 +4,7 @@ import { url, useApi } from "./api.js";
 import { Card, Notes } from "./ui.jsx";
 import Planning from "./Planning.jsx";
 import Bim from "./Bim.jsx";
+import LastPlanner from "./LastPlanner.jsx";
 
 const VIEW_ICON = { Gerencia: BarChart3, "Planificación": CalendarRange, BIM: Box };
 const FRENTE_ICON = { Demoliciones: Hammer, Hormigones: Layers, EEMM: Building2, Electricidad: Zap, Sanitario: Droplets, PCI: Flame };
@@ -33,6 +34,7 @@ function NavSection({ title, items, icons, active, onPick }) {
 export default function App() {
   const [params, setParams] = useState(initial);
   const [open, setOpen] = useState(() => window.innerWidth >= 1024);
+  const [modulo, setModulo] = useState("tablero");
   const { data: meta, error: metaError } = useApi("/api/meta?");
   const request = url("/api/dashboard", params);
   const { data, error, loading } = useApi(request);
@@ -46,6 +48,7 @@ export default function App() {
 
   if (metaError) return <p className="p-8">No se pudo conectar con el servidor del tablero: {metaError}</p>;
   if (!meta) return <p className="p-8 text-muted">Cargando tablero…</p>;
+  if (modulo === "lp") return <LastPlanner onBack={() => setModulo("tablero")} />;
 
   return (
     <div className="min-h-screen">
@@ -57,7 +60,10 @@ export default function App() {
           <div className="truncate font-extrabold leading-tight">Boulevard Gastronómico Mall Plaza El Trébol</div>
           <div className="text-xs text-white/75">Seguimiento y control del avance BIM</div>
         </div>
-        <div className="ml-auto shrink-0 rounded-lg bg-white/15 px-3 py-1.5 text-xs">Corte al <b>{meta.cutoff}</b></div>
+        <button type="button" onClick={() => setModulo("lp")} className="ml-auto shrink-0 cursor-pointer rounded-lg bg-white/15 px-3 py-1.5 text-xs font-semibold hover:bg-white/25">
+          Last Planner
+        </button>
+        <div className="shrink-0 rounded-lg bg-white/15 px-3 py-1.5 text-xs">Corte al <b>{meta.cutoff}</b></div>
       </header>
 
       <div className="flex">
