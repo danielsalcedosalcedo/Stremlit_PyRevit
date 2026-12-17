@@ -27,7 +27,7 @@ import io
 import re
 import sys
 from html import escape
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 import pandas as pd
@@ -2440,7 +2440,19 @@ def _informe_pdf(datos: dict[str, pd.DataFrame], cutoff: date) -> bytes:
         tabla.setStyle(_estilo_tabla())
         historia += [tabla, PageBreak()]
 
-    doc.build(historia[:-1] if historia and isinstance(historia[-1], PageBreak) else historia)
+    momento = datetime.now().strftime("%d-%m-%Y %H:%M")
+    texto_pie = f"Reporte tomado a la fecha de hoy: {momento}"
+
+    def _pie(lienzo, documento) -> None:
+        lienzo.saveState()
+        lienzo.setFont("Helvetica", 8)
+        lienzo.setFillColor(colors.HexColor("#66718C"))
+        lienzo.drawString(documento.leftMargin, 14, texto_pie)
+        lienzo.drawRightString(documento.pagesize[0] - documento.rightMargin, 14, f"Página {lienzo.getPageNumber()}")
+        lienzo.restoreState()
+
+    doc.build(historia[:-1] if historia and isinstance(historia[-1], PageBreak) else historia,
+              onFirstPage=_pie, onLaterPages=_pie)
     return buffer.getvalue()
 
 
