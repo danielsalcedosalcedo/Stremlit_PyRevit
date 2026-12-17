@@ -58,6 +58,9 @@ from logic.loader import (  # noqa: E402
     load_pyrevit_csv,
     load_pyrevit_json,
 )
+APP_DIR = Path(__file__).resolve().parent
+if str(APP_DIR) not in sys.path:  # web/core.py carga este archivo sin pasar por Streamlit
+    sys.path.insert(0, str(APP_DIR))
 from lp_view import render_last_planner  # noqa: E402
 from logic.processor import (  # noqa: E402
     calcular_comparativo_cantidades_periodo,
