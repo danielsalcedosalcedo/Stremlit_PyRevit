@@ -7,6 +7,7 @@ o el JSON local si no lo están).
 from __future__ import annotations
 
 import math
+from html import escape
 
 import pandas as pd
 import plotly.graph_objects as go
@@ -203,12 +204,6 @@ def _formulario_causa(semana: int | None) -> None:
 
 def _tablero(plan: dict, semana: int | None, stretch: dict) -> None:
     dias = [str(d) for d in plan["dias"]]
-    k1, k2, k3, k4 = st.columns(4)
-    k1.metric("PPC global", f"{plan['ppc_global']:.1f} %" if plan["ppc_global"] is not None else "—")
-    k2.metric("Actividades", plan["total_actividades"])
-    k3.metric("Programadas", plan["programadas"])
-    k4.metric("Completadas", plan["completadas"])
-
     for frente in plan["frentes"]:
         ppc = frente.get("ppc")
         st.subheader(frente["nombre"])
@@ -289,6 +284,159 @@ def _dashboard(plan: dict) -> None:
     st.plotly_chart(fig, **_ANCHO, theme=None)
 
 
+ESTILO_RESUMEN = """
+<style>
+.lp-kpis {display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin:6px 0 14px 0}
+.lp-kpi {display:flex;align-items:center;gap:14px;padding:16px 18px;border-radius:14px;
+  border:1px solid #E5E7EB;box-shadow:0 1px 3px rgba(15,23,42,.08)}
+.lp-kpi-ic {font-size:30px;line-height:1}
+.lp-kpi-t {font-size:13px;color:#4B5563;font-weight:600}
+.lp-kpi-v {font-size:30px;font-weight:700;line-height:1.2}
+.lp-card {background:#fff;border:1px solid #E5E7EB;border-radius:14px;padding:14px 16px;
+  box-shadow:0 1px 3px rgba(15,23,42,.06);margin-bottom:12px}
+.lp-card h4 {margin:0 0 8px 0;font-size:16px;color:#17212D}
+.lp-scroll {max-height:520px;overflow:auto}
+.lp-matriz {width:100%;border-collapse:collapse;font-size:13px}
+.lp-matriz th {background:#1F4E79;color:#fff;padding:8px;text-align:center;font-weight:600;position:sticky;top:0}
+.lp-matriz th.izq, .lp-matriz td.izq {text-align:left}
+.lp-matriz td {padding:7px 8px;border-bottom:1px solid #EEF2F7;text-align:center}
+.lp-ok {color:#2E7D32;font-weight:700;font-size:16px}
+.lp-no {color:#C62828;font-weight:700;font-size:16px}
+.lp-acum {background:#E8F3FB;border-color:#CFE4F5;text-align:center}
+.lp-acum-v {font-size:44px;font-weight:800;color:#17212D;margin-top:10px}
+@media (max-width: 800px) {.lp-kpis {grid-template-columns:repeat(2,1fr)}}
+</style>
+"""
+PALETA_CAUSAS = ["#1F3A5F", "#F28E2B", "#9AA0A6", "#8CB8E0", "#5B9BD5", "#C9D6E8"]
+
+
+def load_lps_data() -> tuple[dict, pd.DataFrame]:
+    """Carga el plan desde la plataforma y lo adapta a una tabla plana (una fila por actividad).
+
+    Columnas: semana, frente, actividad, responsable, programada, ppc, cumplida, causa.
+    Sin datos inventados: una actividad sin cantidad Last Planner queda como no programada,
+    y un PPC sin base válida queda como None.
+    """
+    plan = lp.obtener_semana()
+    filas = []
+    for frente in plan["frentes"]:
+        for act in frente["actividades"]:
+            ppc = act.get("ppc")
+            programada = bool(act.get("cantidad_lp"))
+            cumplida = programada and ppc is not None and ppc >= 100
+            if not programada or cumplida:
+                causa = ""
+            else:
+                causa = _causa_de(act) or "Sin causa registrada"
+            filas.append({
+                "semana": plan["semana"],
+                "frente": frente["nombre"],
+                "actividad": _txt(act.get("actividad")),
+                "responsable": _txt(act.get("responsable")) or "Sin responsable",
+                "programada": programada,
+                "ppc": ppc,
+                "cumplida": cumplida,
+                "causa": causa,
+            })
+    columnas = ["semana", "frente", "actividad", "responsable", "programada", "ppc", "cumplida", "causa"]
+    return plan, pd.DataFrame(filas, columns=columnas)
+
+
+def _indicadores(df: pd.DataFrame) -> dict:
+    prog = df[df["programada"]]
+    n = len(prog)
+    c = int(prog["cumplida"].sum())
+    return {
+        "ppc": round(c / n * 100, 1) if n else None,
+        "programadas": n,
+        "cumplidas": c,
+        "no_cumplidas": n - c,
+    }
+
+
+def _ppc_por_semana(df: pd.DataFrame) -> pd.DataFrame:
+    prog = df[df["programada"]]
+    grupo = prog.groupby("semana").agg(n=("cumplida", "size"), c=("cumplida", "sum")).reset_index()
+    grupo["ppc"] = (grupo["c"] / grupo["n"] * 100).round(1)
+    return grupo.sort_values("semana")
+
+
+def _causas(df: pd.DataFrame) -> pd.Series:
+    no_cumplidas = df[df["programada"] & ~df["cumplida"]]
+    return no_cumplidas["causa"].value_counts()
+
+
+def _kpi(icono: str, titulo: str, valor: str, fondo: str, color: str = "#17212D") -> str:
+    return (
+        f'<div class="lp-kpi" style="background:{fondo}">'
+        f'<div class="lp-kpi-ic">{icono}</div>'
+        f'<div><div class="lp-kpi-t">{escape(titulo)}</div>'
+        f'<div class="lp-kpi-v" style="color:{color}">{escape(valor)}</div></div></div>'
+    )
+
+
+def _resumen(df: pd.DataFrame, plan: dict) -> None:
+    st.markdown(ESTILO_RESUMEN, unsafe_allow_html=True)
+    ind = _indicadores(df)
+    if ind["programadas"] == 0:
+        st.info("No hay actividades con cantidad Last Planner en el plan. No se calculan indicadores.")
+        return
+
+    color_ppc = COLOR_ESTADO.get(lp.semaforo(ind["ppc"]), "#17212D")
+    st.markdown(
+        '<div class="lp-kpis">'
+        + _kpi("🎯", "PPC Semanal", f"{ind['ppc']:.1f} %", "#E8F7EC", color_ppc)
+        + _kpi("📅", "Actividades Programadas", str(ind["programadas"]), "#EAF2FB")
+        + _kpi("✅", "Actividades Cumplidas", str(ind["cumplidas"]), "#EAF2FB", "#2E7D32")
+        + _kpi("❌", "No Cumplidas", str(ind["no_cumplidas"]), "#FDECEC", "#C62828")
+        + "</div>",
+        unsafe_allow_html=True,
+    )
+
+    izq, der = st.columns([58, 42])
+    with izq:
+        st.markdown('<div class="lp-card"><h4>PPC por Semana</h4></div>', unsafe_allow_html=True)
+        semanal = _ppc_por_semana(df)
+        etiquetas = [f"S{s}" for s in semanal["semana"]]
+        fig = go.Figure()
+        fig.add_bar(x=etiquetas, y=semanal["ppc"], marker_color="#1F5FA8", name="PPC",
+                    texttemplate="%{y:.1f} %", textposition="outside", width=0.5)
+        fig.add_scatter(x=etiquetas, y=semanal["ppc"], mode="lines+markers", name="Tendencia",
+                        line=dict(color="#F28E2B", width=3),
+                        marker=dict(size=9, color="#F28E2B", line=dict(color="#FFFFFF", width=2)))
+        fig.update_layout(height=320, margin=dict(l=10, r=10, t=20, b=10), showlegend=False,
+                          plot_bgcolor="white", paper_bgcolor="white",
+                          yaxis=dict(range=[0, 110], ticksuffix=" %", gridcolor="#E5E7EB"))
+        st.plotly_chart(fig, **_ANCHO, theme=None)
+        if len(semanal) == 1:
+            st.caption("Solo hay un corte cargado. Las demás semanas aparecerán al cargar más cortes.")
+
+    with der:
+        st.markdown('<div class="lp-card"><h4>Causas de No Cumplimiento</h4></div>', unsafe_allow_html=True)
+        causas = _causas(df)
+        if causas.empty:
+            st.info("No hay actividades no cumplidas con causa registrada.")
+        else:
+            total = int(causas.sum())
+            nombres = [f"{c} ({v / total * 100:.0f} %)" for c, v in causas.items()]
+            fig = go.Figure(go.Pie(
+                labels=nombres, values=causas.values, hole=0.62, sort=False,
+                marker=dict(colors=PALETA_CAUSAS[: len(causas)]), textinfo="none",
+            ))
+            fig.update_layout(height=320, margin=dict(l=10, r=10, t=10, b=10), showlegend=True,
+                              legend=dict(font=dict(size=12)), paper_bgcolor="white",
+                              annotations=[dict(text=f"<b>{total}</b><br>casos", showarrow=False,
+                                                font=dict(size=16))])
+            st.plotly_chart(fig, **_ANCHO, theme=None)
+
+    st.markdown(
+        '<div class="lp-card lp-acum"><div class="lp-kpi-t">📈 PPC Acumulado</div>'
+        f'<div class="lp-acum-v">{ind["ppc"]:.1f} %</div>'
+        '<div class="lp-kpi-t" style="margin-top:8px">Todas las semanas cargadas</div></div>',
+        unsafe_allow_html=True,
+    )
+
+
 def render_last_planner(*, stretch: dict) -> None:
     """Punto de entrada: se llama desde app.py cuando se elige 'Last Planner'."""
     global _ANCHO
@@ -296,7 +444,7 @@ def render_last_planner(*, stretch: dict) -> None:
     if MENSAJE_KEY in st.session_state:
         st.success(st.session_state.pop(MENSAJE_KEY))
     try:
-        plan = lp.obtener_semana()
+        plan, df = load_lps_data()
     except Exception as exc:  # noqa: BLE001 - se muestra el motivo al usuario
         st.error(f"No se pudo leer Last Planner: {exc}")
         return
@@ -308,8 +456,10 @@ def render_last_planner(*, stretch: dict) -> None:
     else:
         st.caption("Ediciones guardadas en el JSON local (Supabase no está configurado).")
 
-    tablero, dashboard = st.tabs(["Tablero", "Dashboard"])
-    with tablero:
-        _tablero(plan, semana, stretch)
-    with dashboard:
-        _dashboard(plan)
+    _resumen(df, plan)
+    st.divider()
+    st.markdown("### Seguimiento por frente")
+    _tablero(plan, semana, stretch)
+    st.divider()
+    st.markdown("### Dashboard")
+    _dashboard(plan)
