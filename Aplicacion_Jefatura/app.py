@@ -26,6 +26,7 @@ import html
 import io
 import re
 import sys
+from html import escape
 from datetime import date
 from pathlib import Path
 
@@ -2242,6 +2243,255 @@ def render_dashboard(
 # ════════════════════════════════════════════════════════════════════════════
 #  PÁGINA
 # ════════════════════════════════════════════════════════════════════════════
+# ════════════════════════════════════════════════════════════════════════════
+#  INFORMES: detalle por partida de todos los módulos (sin Last Planner)
+# ════════════════════════════════════════════════════════════════════════════
+INFORME_NAV = "Informes"
+COLUMNAS_INFORME = ["Código", "Partida", "Estado", "Programado (%)", "Real (%)", "Desvío (%)",
+                    "Ejecutado", "Total", "Unidad", "Inicio", "Término"]
+
+
+def _partidas_para_informe(cfg: dict, cutoff: date) -> tuple[pd.DataFrame, list[str]]:
+    """Mismo cálculo que el tablero de un frente, sin dibujar nada. Devuelve las filas y los avisos."""
+    avisos: list[str] = []
+    excel_file = _first_existing(cfg["excel_candidates"])
+    ifc_directory = cfg.get("ifc_directory")
+    forced_unit = cfg.get("forced_unit")
+    pyrevit_files = tuple(
+        path for path in cfg.get("pyrevit_candidates", ()) if path.is_file() and path.stat().st_size > 0
+    )
+    loaded = _load_local_data(
+        str(excel_file) if excel_file else None,
+        excel_file.stat().st_mtime if excel_file else 0.0,
+        tuple(str(path) for path in pyrevit_files),
+        tuple(path.stat().st_mtime for path in pyrevit_files),
+        require_pyrevit=ifc_directory is None,
+    )
+    token = cfg.get("pyrevit_model_token")
+    if token and loaded["df_pyrevit"] is not None and "modelo_origen" in loaded["df_pyrevit"].columns:
+        en_red = loaded["df_pyrevit"]["modelo_origen"].astype(str).str.contains(token, regex=False)
+        loaded = {**loaded, "df_pyrevit": loaded["df_pyrevit"][en_red].copy()}
+    avisos.extend(str(error) for error in loaded["errores"])
+    if loaded["df_datos"] is None or "ITEM" not in loaded["df_datos"].columns:
+        raise ValueError("el Excel asignado no contiene la columna ITEM")
+    excel_codes = set(loaded["df_datos"]["ITEM"].dropna().astype(str).str.strip())
+
+    if ifc_directory is not None:
+        ifc_files = sorted(ifc_directory.glob("*.ifc"), key=lambda p: p.name.casefold()) if ifc_directory.is_dir() else []
+        registros: list[dict] = []
+        for ifc_file in ifc_files:
+            try:
+                modelo = _load_ifc_data(str(ifc_file), ifc_file.stat().st_mtime, include_geometry=False)
+            except Exception as exc:  # noqa: BLE001 - el informe sigue con los demás modelos
+                avisos.append(f"no se pudo leer el IFC {ifc_file.name}: {exc}")
+                continue
+            for rec in modelo.get("records", []):
+                rec.setdefault("archivo_ifc", ifc_file.name)
+                registros.append(rec)
+        raw = pd.DataFrame(registros)
+    else:
+        raw = loaded["df_pyrevit"]
+    if raw is None:
+        raw = pd.DataFrame()
+    if forced_unit == "ml" and "ml" in raw.columns:
+        raw = raw.assign(unidad="ml", **{col: 0.0 for col in ("m2", "m3") if col in raw.columns})
+    if "assembly_code" not in raw.columns:
+        raw = raw.assign(assembly_code=pd.Series(dtype="object"))
+    raw = raw[raw["assembly_code"].astype(str).str.strip().isin(excel_codes)].copy()
+
+    as_of = _filtered_as_of(raw, cutoff)
+    item_summary = _build_item_summary(raw, progress_as_of=as_of, unit_override=forced_unit)
+    return _build_partida_rows(item_summary, loaded, cutoff), avisos
+
+
+def _informe_datos(cutoff: date) -> tuple[dict[str, pd.DataFrame], list[str]]:
+    """Partidas de cada módulo, sin Last Planner (que no es un frente de FRENTES)."""
+    datos: dict[str, pd.DataFrame] = {}
+    avisos: list[str] = []
+    for nombre, cfg in FRENTES.items():
+        try:
+            filas, avisos_frente = _partidas_para_informe(cfg, cutoff)
+        except Exception as exc:  # noqa: BLE001 - un módulo con error no detiene el informe
+            avisos.append(f"{nombre}: no se pudo calcular ({exc})")
+            continue
+        datos[nombre] = filas
+        avisos.extend(f"{nombre}: {aviso}" for aviso in avisos_frente)
+    return datos, avisos
+
+
+def _tabla_informe(filas: pd.DataFrame) -> pd.DataFrame:
+    """Mismas columnas y orden que la tabla 'Seguimiento por partida' del tablero."""
+    vista = filas.sort_values(["desvio", "codigo"], na_position="last").reset_index(drop=True)
+    return pd.DataFrame({
+        "Código": vista["codigo"],
+        "Partida": vista["corto"],
+        "Estado": vista["estado"].map(ESTADO_NOMBRE),
+        "Programado (%)": vista["pct_prog"],
+        "Real (%)": vista["pct_real"],
+        "Desvío (%)": vista["desvio"],
+        "Ejecutado": vista["ejecutada"],
+        "Total": vista["total"],
+        "Unidad": vista["unidad"].replace({"kg": "Kg"}),
+        "Inicio": vista["inicio"].dt.strftime("%d-%m-%Y"),
+        "Término": vista["fin"].dt.strftime("%d-%m-%Y"),
+    })
+
+
+def _resumen_modulo(nombre: str, filas: pd.DataFrame) -> dict:
+    cuentas = filas["estado"].value_counts()
+    return {
+        "Módulo": nombre,
+        "Partidas": len(filas),
+        "Atrasadas": int(cuentas.get("late", 0)),
+        "En riesgo": int(cuentas.get("risk", 0)),
+        "En plazo": int(cuentas.get("ok", 0)),
+        "Ejecutadas": int(cuentas.get("done", 0)),
+        "Programadas": int(cuentas.get("sched", 0)),
+        "Sin dato real": int(cuentas.get("nodata", 0)),
+        "Real prom. simple (%)": round(float(filas["pct_real"].mean()), 1) if len(filas) and filas["pct_real"].notna().any() else None,
+        "Programado prom. simple (%)": round(float(filas["pct_prog"].mean()), 1) if filas["pct_prog"].notna().any() else None,
+    }
+
+
+def _informe_excel(datos: dict[str, pd.DataFrame]) -> bytes:
+    """Un libro: hoja 'Resumen' y una hoja por módulo con el detalle de partidas."""
+    buffer = io.BytesIO()
+    resumen = pd.DataFrame([_resumen_modulo(nombre, filas) for nombre, filas in datos.items()])
+    with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
+        resumen.to_excel(writer, sheet_name="Resumen", index=False)
+        for nombre, filas in datos.items():
+            _tabla_informe(filas).to_excel(writer, sheet_name=nombre[:31], index=False)
+        for hoja in writer.book.worksheets:
+            hoja.freeze_panes = "A2"
+            for celda in hoja[1]:
+                celda.font = Font(bold=True)
+            for columna in hoja.columns:
+                ancho = max((len(str(c.value)) for c in columna if c.value is not None), default=0)
+                hoja.column_dimensions[columna[0].column_letter].width = min(max(ancho + 2, 10), 60)
+    return buffer.getvalue()
+
+
+def _informe_pdf(datos: dict[str, pd.DataFrame], cutoff: date) -> bytes:
+    """Informe consolidado en PDF horizontal: resumen y una tabla por módulo."""
+    try:
+        from reportlab.lib import colors
+        from reportlab.lib.pagesizes import A4, landscape
+        from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+        from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+    except ImportError as exc:
+        raise RuntimeError("falta instalar reportlab (pip install reportlab)") from exc
+
+    estilos = getSampleStyleSheet()
+    celda = ParagraphStyle("celda", parent=estilos["BodyText"], fontSize=7, leading=8.5)
+    cabecera = ParagraphStyle("cabecera", parent=celda, textColor=colors.white, fontName="Helvetica-Bold")
+    buffer = io.BytesIO()
+    doc = SimpleDocTemplate(buffer, pagesize=landscape(A4), leftMargin=24, rightMargin=24,
+                            topMargin=28, bottomMargin=28, title="Informe consolidado de seguimiento por partida")
+
+    def _num(valor, decimales: int = 1) -> str:
+        return "—" if valor is None or pd.isna(valor) else f"{valor:.{decimales}f}"
+
+    def _estilo_tabla() -> TableStyle:
+        return TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#0A2A62")),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("GRID", (0, 0), (-1, -1), 0.25, colors.HexColor("#E4E8F2")),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F7F9FC")]),
+            ("TOPPADDING", (0, 0), (-1, -1), 2), ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
+        ])
+
+    historia = [
+        Paragraph("Informe consolidado de seguimiento por partida", estilos["Title"]),
+        Paragraph(f"Corte al {cutoff:%d-%m-%Y} · Boulevard Gastronómico Mall Plaza El Trébol", estilos["Normal"]),
+        Spacer(1, 10),
+        Paragraph("Resumen por módulo", estilos["Heading2"]),
+    ]
+    resumen = [_resumen_modulo(nombre, filas) for nombre, filas in datos.items()]
+    if resumen:
+        encabezado = list(resumen[0].keys())
+        cuerpo = [[escape(str(v)) if isinstance(v, str) else _num(v, 0) if isinstance(v, int) else _num(v)
+                   for v in fila.values()] for fila in resumen]
+        tabla = Table([[Paragraph(e, cabecera) for e in encabezado]] + [[Paragraph(str(c), celda) for c in f] for f in cuerpo],
+                      repeatRows=1)
+        tabla.setStyle(_estilo_tabla())
+        historia.append(tabla)
+    historia.append(PageBreak())
+
+    anchos = [48, 232, 64, 52, 46, 52, 52, 52, 38, 56, 56]
+    for nombre, filas in datos.items():
+        historia.append(Paragraph(escape(nombre), estilos["Heading2"]))
+        tabla_df = _tabla_informe(filas)
+        filas_pdf = [[Paragraph(escape(c), cabecera) for c in COLUMNAS_INFORME]]
+        for _, fila in tabla_df.iterrows():
+            filas_pdf.append([
+                Paragraph(escape(str(fila["Código"])), celda),
+                Paragraph(escape(str(fila["Partida"])), celda),
+                Paragraph(escape(str(fila["Estado"])), celda),
+                Paragraph(_num(fila["Programado (%)"]), celda),
+                Paragraph(_num(fila["Real (%)"]), celda),
+                Paragraph(_num(fila["Desvío (%)"]), celda),
+                Paragraph(_num(fila["Ejecutado"], 2), celda),
+                Paragraph(_num(fila["Total"], 2), celda),
+                Paragraph(escape(str(fila["Unidad"])), celda),
+                Paragraph(escape(str(fila["Inicio"])) if pd.notna(fila["Inicio"]) else "—", celda),
+                Paragraph(escape(str(fila["Término"])) if pd.notna(fila["Término"]) else "—", celda),
+            ])
+        tabla = Table(filas_pdf, colWidths=anchos, repeatRows=1)
+        tabla.setStyle(_estilo_tabla())
+        historia += [tabla, PageBreak()]
+
+    doc.build(historia[:-1] if historia and isinstance(historia[-1], PageBreak) else historia)
+    return buffer.getvalue()
+
+
+def render_informes(cutoff: date) -> None:
+    """Módulo de exportación: un botón por formato, con todos los módulos menos Last Planner."""
+    st.markdown(
+        "Genera el seguimiento por partida de todos los módulos (Demoliciones, Hormigones, EEMM, "
+        "Electricidad, Alcantarillado, Aguas lluvias y PCI) con el mismo cálculo del tablero. "
+        "Last Planner no se incluye."
+    )
+    if st.button("Generar informe consolidado", type="primary", key="informe_generar"):
+        with st.spinner("Calculando las partidas de todos los módulos. El EEMM puede tardar más por los modelos IFC…"):
+            datos, avisos = _informe_datos(cutoff)
+            try:
+                excel = _informe_excel(datos)
+                pdf = _informe_pdf(datos, cutoff)
+            except Exception as exc:  # noqa: BLE001
+                st.error(f"No fue posible generar el informe: {exc}")
+                st.session_state.pop("informe", None)
+                return
+            st.session_state["informe"] = {"excel": excel, "pdf": pdf, "avisos": avisos, "fecha": cutoff}
+
+    informe = st.session_state.get("informe")
+    if not informe:
+        return
+    fecha = f"{informe['fecha']:%Y-%m-%d}"
+    col_excel, col_pdf = st.columns(2)
+    with col_excel:
+        st.download_button(
+            "Descargar Excel por módulo",
+            data=informe["excel"],
+            file_name=f"informe_partidas_por_modulo_{fecha}.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            key="informe_descargar_excel",
+            **_STRETCH,
+        )
+        st.caption("Una hoja de resumen y una hoja por módulo con el detalle de partidas.")
+    with col_pdf:
+        st.download_button(
+            "Descargar PDF consolidado",
+            data=informe["pdf"],
+            file_name=f"informe_consolidado_{fecha}.pdf",
+            mime="application/pdf",
+            key="informe_descargar_pdf",
+            **_STRETCH,
+        )
+        st.caption("Resumen por módulo y el detalle de partidas, en formato horizontal.")
+    for aviso in informe["avisos"]:
+        st.warning(aviso)
+
+
 _html(
     '<div class="nav-brand"><h1>Boulevard Gastronómico Mall Plaza El Trébol</h1>'
     "<p>Seguimiento y control del avance BIM</p></div>"
@@ -2253,7 +2503,7 @@ with nav_view_col:
     st.markdown('<div class="nav-h">Vista</div><div class="nav-txt">Planificación</div>', unsafe_allow_html=True)
 with nav_frente_col:
     st.markdown('<div class="nav-h">Frente de obra</div>', unsafe_allow_html=True)
-    selected_frente = st.radio("Frente de obra", [*FRENTES, LP_NAV], key="nav_frente", horizontal=True, label_visibility="collapsed")
+    selected_frente = st.radio("Frente de obra", [*FRENTES, LP_NAV, INFORME_NAV], key="nav_frente", horizontal=True, label_visibility="collapsed")
 
 _html(
     f'<div class="vhead"><div><h2>{_esc(selected_view)}</h2>'
@@ -2263,6 +2513,8 @@ _html(
 
 if selected_frente == LP_NAV:
     render_last_planner(stretch=_STRETCH)
+elif selected_frente == INFORME_NAV:
+    render_informes(date.today())
 else:
     render_dashboard(**FRENTES[selected_frente], view=selected_view)
 
