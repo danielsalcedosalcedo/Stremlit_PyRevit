@@ -7,13 +7,21 @@ o el JSON local si no lo están).
 from __future__ import annotations
 
 import math
+import os
 from html import escape
 
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from web import last_planner as lp  # app.py agrega la raíz del repositorio a sys.path
+try:  # En Streamlit Community Cloud las claves llegan por st.secrets, no por variables de entorno.
+    for _clave in ("SUPABASE_URL", "SUPABASE_SERVICE_KEY"):
+        if not os.environ.get(_clave) and _clave in st.secrets:
+            os.environ[_clave] = str(st.secrets[_clave])
+except Exception:  # noqa: BLE001 - sin secretos, se usa el JSON local
+    pass
+
+from web import last_planner as lp  # noqa: E402 - app.py agrega la raíz del repositorio a sys.path
 
 NOMBRES_DIA = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"]
 ETIQUETA_ESTADO = {"ok": "OK", "alerta": "Alerta", "critico": "Crítico", "sin_meta": "Sin meta"}
