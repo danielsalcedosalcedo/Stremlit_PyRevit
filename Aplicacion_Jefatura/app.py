@@ -58,6 +58,7 @@ from logic.loader import (  # noqa: E402
     load_pyrevit_csv,
     load_pyrevit_json,
 )
+from lp_view import render_last_planner  # noqa: E402
 from logic.processor import (  # noqa: E402
     calcular_comparativo_cantidades_periodo,
     calcular_curva_s_diaria,
@@ -809,6 +810,7 @@ def _streamlit_at_least(major: int, minor: int) -> bool:
 # Streamlit 1.50+ reemplaza `use_container_width=True` por `width="stretch"`.
 _STRETCH = {"width": "stretch"} if _streamlit_at_least(1, 50) else {"use_container_width": True}
 
+LP_NAV = "Last Planner"  # opción del selector de frentes que abre el módulo de Last Planner
 PLAN_COLOR = "#6C7B8E"
 REAL_COLOR = "#0B6BB5"
 INK = "#17212D"
@@ -2248,7 +2250,7 @@ with nav_view_col:
     st.markdown('<div class="nav-h">Vista</div><div class="nav-txt">Planificación</div>', unsafe_allow_html=True)
 with nav_frente_col:
     st.markdown('<div class="nav-h">Frente de obra</div>', unsafe_allow_html=True)
-    selected_frente = st.radio("Frente de obra", list(FRENTES), key="nav_frente", horizontal=True, label_visibility="collapsed")
+    selected_frente = st.radio("Frente de obra", [*FRENTES, LP_NAV], key="nav_frente", horizontal=True, label_visibility="collapsed")
 
 _html(
     f'<div class="vhead"><div><h2>{_esc(selected_view)}</h2>'
@@ -2256,7 +2258,10 @@ _html(
     f'<div class="cut">Corte al <b>{date.today():%d-%m-%Y}</b></div></div>'
 )
 
-render_dashboard(**FRENTES[selected_frente], view=selected_view)
+if selected_frente == LP_NAV:
+    render_last_planner(stretch=_STRETCH)
+else:
+    render_dashboard(**FRENTES[selected_frente], view=selected_view)
 
 st.markdown(
     '<div class="footer">© Desarrollado por Daniel Salcedo Salcedo 2026 · Coordinador BIM · '
