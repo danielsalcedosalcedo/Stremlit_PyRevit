@@ -7,9 +7,13 @@ Solo lee lo que trae el Excel; no inventa valores. Las ediciones se guardan apar
 from __future__ import annotations
 
 import json
+import os
 import re
 import unicodedata
-from datetime import date, timedelta
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import pandas as pd
@@ -191,7 +195,60 @@ def cargar_plan(path: Path | None = None) -> dict:
     }
 
 
+# --- Supabase (opcional): si SUPABASE_URL y SUPABASE_SERVICE_KEY existen, las
+# ediciones se guardan en las tablas lp_actividades y lp_causas. Si no, se usa el JSON local.
+SUPABASE_URL = os.environ.get("SUPABASE_URL", "").rstrip("/")
+SUPABASE_KEY = os.environ.get("SUPABASE_SERVICE_KEY", "")
+
+
+def _supabase_activo() -> bool:
+    return bool(SUPABASE_URL and SUPABASE_KEY)
+
+
+def _sb(metodo: str, tabla: str, query: str = "", cuerpo=None, prefer: str | None = None):
+    url = f"{SUPABASE_URL}/rest/v1/{tabla}" + (f"?{query}" if query else "")
+    headers = {
+        "apikey": SUPABASE_KEY,
+        "Authorization": f"Bearer {SUPABASE_KEY}",
+        "Content-Type": "application/json",
+    }
+    if prefer:
+        headers["Prefer"] = prefer
+    datos = json.dumps(cuerpo).encode("utf-8") if cuerpo is not None else None
+    req = urllib.request.Request(url, data=datos, headers=headers, method=metodo)
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            raw = resp.read()
+    except urllib.error.HTTPError as exc:
+        detalle = exc.read().decode("utf-8", "replace")
+        raise RuntimeError(f"Supabase {exc.code} en {tabla}: {detalle}") from exc
+    return json.loads(raw) if raw else None
+
+
+def _sb_upsert_actividad(act_id: str, campos: dict) -> None:
+    fila = {"id": act_id, "campos": campos, "actualizado": datetime.now(timezone.utc).isoformat()}
+    _sb("POST", "lp_actividades", "on_conflict=id", [fila], "resolution=merge-duplicates,return=minimal")
+
+
+def _sb_agregar_causa(nombre: str) -> None:
+    _sb("POST", "lp_causas", "on_conflict=nombre", [{"nombre": nombre}],
+        "resolution=ignore-duplicates,return=minimal")
+
+
+def _leer_supabase() -> dict:
+    actividades, nuevas = {}, []
+    for fila in _sb("GET", "lp_actividades", "select=id,campos") or []:
+        if fila["id"].startswith("nueva-"):
+            nuevas.append({**fila["campos"], "id": fila["id"]})
+        else:
+            actividades[fila["id"]] = fila["campos"]
+    causas = [f["nombre"] for f in _sb("GET", "lp_causas", "select=nombre&order=nombre") or []]
+    return {"actividades": actividades, "causas_extra": causas, "nuevas": nuevas}
+
+
 def cargar_ediciones(semana: int | None) -> dict:
+    if _supabase_activo():
+        return _leer_supabase()
     path = EDITS_DIR / f"semana_{semana or 0}.json"
     if path.is_file():
         return json.loads(path.read_text(encoding="utf-8"))
@@ -199,6 +256,7 @@ def cargar_ediciones(semana: int | None) -> dict:
 
 
 def guardar_ediciones(semana: int | None, data: dict) -> None:
+    """Solo para el JSON local. Con Supabase, cada cambio escribe su propia fila."""
     EDITS_DIR.mkdir(parents=True, exist_ok=True)
     (EDITS_DIR / f"semana_{semana or 0}.json").write_text(
         json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8"
@@ -275,6 +333,12 @@ def obtener_semana() -> dict:
 
 
 def actualizar_actividad(semana: int | None, actividad_id: str, cambios: dict) -> None:
+    if _supabase_activo():
+        filas = _sb("GET", "lp_actividades", f"select=campos&id=eq.{urllib.parse.quote(actividad_id)}")
+        actual = dict(filas[0]["campos"]) if filas else {}
+        actual.update(cambios)
+        _sb_upsert_actividad(actividad_id, actual)
+        return
     ediciones = cargar_ediciones(semana)
     actual = ediciones["actividades"].get(actividad_id, {})
     actual.update(cambios)
@@ -285,13 +349,21 @@ def actualizar_actividad(semana: int | None, actividad_id: str, cambios: dict) -
 def agregar_actividad(semana: int | None, datos: dict) -> dict:
     ediciones = cargar_ediciones(semana)
     nueva = {**datos, "id": f"nueva-{len(ediciones.get('nuevas', [])) + 1}-{datos['frente'][:12]}"}
+    if _supabase_activo():
+        _sb_upsert_actividad(nueva["id"], {k: v for k, v in nueva.items() if k != "id"})
+        return nueva
     ediciones.setdefault("nuevas", []).append(nueva)
     guardar_ediciones(semana, ediciones)
     return nueva
 
 
 def agregar_causa(semana: int | None, nombre: str) -> None:
+    if not nombre:
+        return
+    if _supabase_activo():
+        _sb_agregar_causa(nombre)
+        return
     ediciones = cargar_ediciones(semana)
-    if nombre and nombre not in ediciones.setdefault("causas_extra", []):
+    if nombre not in ediciones.setdefault("causas_extra", []):
         ediciones["causas_extra"].append(nombre)
     guardar_ediciones(semana, ediciones)
