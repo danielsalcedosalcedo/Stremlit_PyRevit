@@ -2417,7 +2417,7 @@ def _informe_pdf(datos: dict[str, pd.DataFrame], cutoff: date) -> bytes:
         historia.append(tabla)
     historia.append(PageBreak())
 
-    anchos = [48, 232, 64, 52, 46, 52, 52, 52, 38, 56, 56]
+    anchos = [78, 250, 64, 52, 46, 52, 52, 52, 38, 56, 56]  # suma = ancho útil de la página horizontal
     for nombre, filas in datos.items():
         historia.append(Paragraph(escape(nombre), estilos["Heading2"]))
         tabla_df = _tabla_informe(filas)
@@ -2440,7 +2440,7 @@ def _informe_pdf(datos: dict[str, pd.DataFrame], cutoff: date) -> bytes:
         tabla.setStyle(_estilo_tabla())
         historia += [tabla, PageBreak()]
 
-    momento = datetime.now().strftime("%d-%m-%Y %H:%M")
+    momento = datetime.now().strftime("%d-%m-%Y")
     texto_pie = f"Reporte tomado a la fecha de hoy: {momento}"
 
     def _pie(lienzo, documento) -> None:
