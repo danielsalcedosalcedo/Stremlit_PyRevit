@@ -12,3 +12,9 @@ web/cache/
 .DS_Store
 *.tmp
 .streamlit/
+
+# Ediciones locales de Last Planner (no versionar)
+data/last_planner/
+
+# Notas locales de la conversacion
+CONVERSACION_LAST_PLANNER_HOSTING.md
