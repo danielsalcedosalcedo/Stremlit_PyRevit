@@ -24,14 +24,6 @@ except Exception:  # noqa: BLE001 - sin secretos, se usa el JSON local
 from web import last_planner as lp  # noqa: E402 - app.py agrega la raíz del repositorio a sys.path
 
 NOMBRES_DIA = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"]
-ETIQUETA_ESTADO = {"ok": "OK", "alerta": "Alerta", "critico": "Crítico", "sin_meta": "Sin meta"}
-# (fondo, texto, borde) igual que TONO en LastPlanner.jsx
-TONO = {
-    "ok": ("#d1fae5", "#065f46", "#6ee7b7"),
-    "alerta": ("#fef3c7", "#92400e", "#fcd34d"),
-    "critico": ("#ffe4e6", "#9f1239", "#fda4af"),
-    "sin_meta": ("#f1f5f9", "#475569", "#cbd5e1"),
-}
 COLOR_ESTADO = {"ok": "#2E7D32", "alerta": "#F9A825", "critico": "#C62828", "sin_meta": "#9E9E9E"}
 CAUSA_SIN_REGISTRO = "Sin causa registrada"
 PALETA_CAUSAS = ["#1F3A5F", "#F28E2B", "#9AA0A6", "#8CB8E0", "#5B9BD5", "#C9D6E8"]
@@ -104,10 +96,6 @@ def _txt(valor) -> str:
     return str(valor).strip()
 
 
-def _fmt(valor, decimales: int = 1) -> str:
-    return "—" if valor is None else f"{valor:.{decimales}f}"
-
-
 def _causa_de(act: dict) -> str:
     return act.get("causa") or (act["causas"][0] if act.get("causas") else "")
 
@@ -126,17 +114,17 @@ def _valores(act: dict) -> dict:
     }
 
 
-def _valores_fila(fila: pd.Series, dias: list[str]) -> dict:
-    inicio = _txt(fila["Inicio"])
-    fin = _txt(fila["Fin"])
+def _valores_fila(fila: pd.Series, nombres: list[str]) -> dict:
+    """Convierte una fila editada en valores. Los días marcados forman un rango inicio–fin."""
+    marcados = [d for d, nombre in enumerate(nombres) if bool(fila[nombre])]
     return {
         "unidad": _txt(fila["Unidad"]),
         "responsable": _txt(fila["Responsable"]),
         "subcontrato": _txt(fila["Subcontrato"]),
         "cantidad_lp": _num(fila["Cant. LP"]),
         "cantidad_realizada": _num(fila["Cant. realizada"]),
-        "inicio_idx": dias.index(inicio) if inicio in dias else None,
-        "fin_idx": dias.index(fin) if fin in dias else None,
+        "inicio_idx": marcados[0] if marcados else None,
+        "fin_idx": marcados[-1] if marcados else None,
         "causa": _txt(fila["Causa"]) or None,
     }
 
@@ -211,68 +199,6 @@ def _grupo_stats(df: pd.DataFrame, columna: str) -> pd.DataFrame:
 
 
 # ── Piezas HTML (mismo estilo que LastPlanner.jsx / LpDashboard.jsx) ─────────
-
-def _pill_html(pct) -> str:
-    fondo, color, borde = TONO[lp.semaforo(pct)]
-    texto = "sin meta" if pct is None else f"{pct:.0f} %"
-    return (f'<span class="lp-pillc" style="background:{fondo};color:{color};border:1px solid {borde}">'
-            f"{texto}</span>")
-
-
-def _frente_html(frente: dict, dias: list[str]) -> str:
-    acts = frente["actividades"]
-    programadas = [a for a in acts if a.get("cantidad_lp")]
-    completadas = sum(1 for a in programadas if (a.get("ppc") or 0) >= 100)
-    ppc = frente.get("ppc")
-    ppc_txt = "—" if ppc is None else f"{ppc:.0f} %"
-    cabecera = (
-        '<div class="lp-frente"><div class="lp-frente-h">'
-        f'<b class="n">{escape(frente["nombre"])}</b>'
-        f'<span>PPC consolidado: <b>{ppc_txt}</b> · {completadas}/{len(programadas)} con meta completadas</span>'
-        "</div>"
-    )
-    columnas = ["Actividad", "Unidad", "Responsable", "Subcontrato", "Cant. LP",
-                "Cant. realizada", "% cumpl.", "Plan semana", "Causa no cumplimiento"]
-    encabezado = "".join(f"<th>{c}</th>" for c in columnas)
-    filas = []
-    grupo_actual = ""
-    for act in acts:
-        grupo = act.get("grupo") or ""
-        if grupo and grupo != grupo_actual:
-            filas.append(f'<tr class="lp-grupo"><td colspan="{len(columnas)}">{escape(grupo)}</td></tr>')
-            grupo_actual = grupo
-        ini, fin = act.get("inicio_idx"), act.get("fin_idx")
-        celdas_dia = []
-        for d in range(min(len(dias), len(NOMBRES_DIA))):
-            activo = ini is not None and fin is not None and ini <= d <= fin
-            clase = "lp-dia on" if activo else "lp-dia"
-            celdas_dia.append(f'<span class="{clase}">{NOMBRES_DIA[d]}</span>')
-        pct = act.get("ppc")
-        if pct is not None and pct >= 100:
-            causa_html = '<span style="color:#66718c">Completada</span>'
-        elif _causa_de(act):
-            causa_html = escape(_causa_de(act))
-        else:
-            causa_html = '<span style="color:#66718c">— sin causa —</span>'
-        filas.append(
-            "<tr>"
-            f'<td style="font-weight:700">{escape(_txt(act.get("actividad")))}</td>'
-            f'<td>{escape(_txt(act.get("unidad")))}</td>'
-            f'<td>{escape(_txt(act.get("responsable")))}</td>'
-            f'<td>{escape(_txt(act.get("subcontrato")))}</td>'
-            f'<td>{_fmt(_num(act.get("cantidad_lp")), 2)}</td>'
-            f'<td>{_fmt(_num(act.get("cantidad_realizada")), 2)}</td>'
-            f'<td style="text-align:center">{_pill_html(pct)}</td>'
-            f'<td><div style="white-space:nowrap">{"".join(celdas_dia)}</div></td>'
-            f"<td>{causa_html}</td>"
-            "</tr>"
-        )
-    tabla = (
-        '<div class="lp-scroll"><table class="lp-tbl"><thead><tr>' + encabezado + "</tr></thead><tbody>"
-        + "".join(filas) + "</tbody></table></div>"
-    )
-    return cabecera + tabla + "</div>"
-
 
 def _ind_card(titulo: str, valor: str, detalle: str) -> str:
     return (f'<div><div class="t">{escape(titulo)}</div><div class="v">{escape(valor)}</div>'
@@ -398,40 +324,35 @@ def _resumen(df: pd.DataFrame, plan: dict) -> None:
             st.plotly_chart(fig, **_ANCHO, theme=None)
 
 
-def _editor_frente(frente: dict, plan: dict, semana: int | None, stretch: dict) -> None:
-    with st.expander(f"Editar valores · {frente['nombre']}"):
-        _tabla_frente(frente, plan, semana, stretch)
-
-
 def _tabla_frente(frente: dict, plan: dict, semana: int | None, stretch: dict) -> None:
+    """Tabla editable del frente: los valores y los días se editan directamente aquí."""
     acts = frente["actividades"]
-    dias = [str(d) for d in plan["dias"]]
+    nombres = NOMBRES_DIA[: len(plan["dias"])]
     causas = [""] + list(plan["causas_catalogo"])
     filas = []
     for act in acts:
-        ini, fin = act.get("inicio_idx"), act.get("fin_idx")
-        filas.append({
+        fila = {
             "Actividad": act["actividad"],
             "Unidad": _txt(act.get("unidad")),
             "Responsable": _txt(act.get("responsable")),
             "Subcontrato": _txt(act.get("subcontrato")),
             "Cant. LP": _num(act.get("cantidad_lp")),
             "Cant. realizada": _num(act.get("cantidad_realizada")),
-            "PPC %": act.get("ppc"),
-            "Estado": ETIQUETA_ESTADO.get(act.get("semaforo"), ""),
-            "Inicio": dias[ini] if ini is not None and ini < len(dias) else "",
-            "Fin": dias[fin] if fin is not None and fin < len(dias) else "",
+            "% cumpl.": act.get("ppc"),
             "Causa": _causa_de(act),
-        })
+        }
+        ini, fin = act.get("inicio_idx"), act.get("fin_idx")
+        for d, nombre in enumerate(nombres):
+            fila[nombre] = ini is not None and fin is not None and ini <= d <= fin
+        filas.append(fila)
     # Si una causa guardada no está en el catálogo, se agrega para que el selector no falle.
     for fila in filas:
         if fila["Causa"] and fila["Causa"] not in causas:
             causas.append(fila["Causa"])
 
-    df = pd.DataFrame(filas, columns=[
-        "Actividad", "Unidad", "Responsable", "Subcontrato", "Cant. LP", "Cant. realizada",
-        "PPC %", "Estado", "Inicio", "Fin", "Causa",
-    ])
+    columnas = ["Actividad", "Unidad", "Responsable", "Subcontrato", "Cant. LP",
+                "Cant. realizada", "% cumpl."] + nombres + ["Causa"]
+    df = pd.DataFrame(filas, columns=columnas)
     config = {
         "Actividad": st.column_config.TextColumn("Actividad", disabled=True, width="large"),
         "Unidad": st.column_config.TextColumn("Unidad"),
@@ -439,12 +360,11 @@ def _tabla_frente(frente: dict, plan: dict, semana: int | None, stretch: dict) -
         "Subcontrato": st.column_config.TextColumn("Subcontrato"),
         "Cant. LP": st.column_config.NumberColumn("Cant. LP", min_value=0.0, format="%.2f"),
         "Cant. realizada": st.column_config.NumberColumn("Cant. realizada", min_value=0.0, format="%.2f"),
-        "PPC %": st.column_config.NumberColumn("PPC %", disabled=True, format="%.1f"),
-        "Estado": st.column_config.TextColumn("Estado", disabled=True),
-        "Inicio": st.column_config.SelectboxColumn("Inicio", options=[""] + dias),
-        "Fin": st.column_config.SelectboxColumn("Fin", options=[""] + dias),
+        "% cumpl.": st.column_config.NumberColumn("% cumpl.", disabled=True, format="%.1f"),
         "Causa": st.column_config.SelectboxColumn("Causa (CNC)", options=causas),
     }
+    for nombre in nombres:
+        config[nombre] = st.column_config.CheckboxColumn(nombre)
     version = st.session_state.get(VERSION_KEY, 0)
     clave = f"lp_editor_{semana}_{frente['nombre']}_{version}"
     editado = st.data_editor(df, column_config=config, hide_index=True, key=clave, **stretch)
@@ -453,7 +373,7 @@ def _tabla_frente(frente: dict, plan: dict, semana: int | None, stretch: dict) -
         guardadas = 0
         for i, act in enumerate(acts):
             original = _valores(act)
-            nuevo = _valores_fila(editado.iloc[i], dias)
+            nuevo = _valores_fila(editado.iloc[i], nombres)
             cambios = {k: v for k, v in nuevo.items() if original.get(k) != v}
             if cambios:
                 lp.actualizar_actividad(semana, act["id"], cambios)
@@ -507,14 +427,18 @@ def _formulario_causa(semana: int | None) -> None:
 
 
 def _tablero(plan: dict, semana: int | None, stretch: dict) -> None:
-    dias = [str(d) for d in plan["dias"]]
     for frente in plan["frentes"]:
-        if not frente["actividades"]:
-            st.markdown(f'<div class="lp-card"><b>{escape(frente["nombre"])}</b> · Sin actividades.</div>',
-                        unsafe_allow_html=True)
-            continue
-        st.markdown(_frente_html(frente, dias), unsafe_allow_html=True)
-        _editor_frente(frente, plan, semana, stretch)
+        acts = frente["actividades"]
+        programadas = [a for a in acts if a.get("cantidad_lp")]
+        completadas = sum(1 for a in programadas if (a.get("ppc") or 0) >= 100)
+        ppc = frente.get("ppc")
+        ppc_txt = "sin meta" if ppc is None else f"{ppc:.0f} %"
+        titulo = f"{frente['nombre']} · PPC consolidado: {ppc_txt} · {completadas}/{len(programadas)} con meta completadas"
+        with st.expander(titulo, expanded=True):
+            if not acts:
+                st.info("Este frente no tiene actividades.")
+                continue
+            _tabla_frente(frente, plan, semana, stretch)
 
     col_a, col_b = st.columns(2)
     with col_a:
