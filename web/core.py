@@ -65,6 +65,8 @@ def _load_app() -> types.ModuleType:
     sys.modules[module.__name__] = module
     if str(ROOT) not in sys.path:
         sys.path.insert(0, str(ROOT))
+    if str(APP_PATH.parent) not in sys.path:  # módulos locales de la app (p. ej. lp_view.py)
+        sys.path.insert(0, str(APP_PATH.parent))
     exec(compile(ast.Module(body=body, type_ignores=[]), str(APP_PATH), "exec"), module.__dict__)
     for name in cached:
         setattr(module, name, _cached(getattr(module, name)))
