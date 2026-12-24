@@ -70,6 +70,7 @@ from logic.processor import (  # noqa: E402
     calcular_curva_s_semanal,
     detectar_unidad_pyrevit,
     extraer_cantidad_pyrevit,
+    _parse_fecha_contractual,
     generar_reporte_diario_partidas,
 )
 
@@ -1103,12 +1104,13 @@ def _build_partida_rows(item_summary: pd.DataFrame, loaded: dict, cutoff: date) 
     columns = [
         "codigo", "nombre", "corto", "unidad", "total", "ejecutada", "n", "nd",
         "pct_real", "pct_prog", "desvio", "estado", "inicio", "fin",
+        "pct_cont", "desvio_cont", "inicio_cont", "fin_cont",
     ]
     if item_summary is None or item_summary.empty:
         empty = pd.DataFrame(columns=columns)
-        for column in ("total", "ejecutada", "pct_real", "pct_prog", "desvio"):
+        for column in ("total", "ejecutada", "pct_real", "pct_prog", "desvio", "pct_cont", "desvio_cont"):
             empty[column] = pd.to_numeric(empty[column])
-        for column in ("inicio", "fin"):
+        for column in ("inicio", "fin", "inicio_cont", "fin_cont"):
             empty[column] = pd.to_datetime(empty[column])
         return empty
 
@@ -1126,12 +1128,15 @@ def _build_partida_rows(item_summary: pd.DataFrame, loaded: dict, cutoff: date) 
                 schedule[code] = (
                     pd.to_datetime(row.get("Comienzo"), errors="coerce"),
                     pd.to_datetime(row.get("Fin"), errors="coerce"),
+                    _parse_fecha_contractual(row.get("Inicio Contractual")),
+                    _parse_fecha_contractual(row.get("Fin Contractual")),
                 )
 
     rows = []
     for _, item in item_summary.iterrows():
         code = str(item["ITEM"]).strip()
         pct_prog = None
+        pct_cont = None
         activity = activity_by_code.get(code)
         if planned and activity:
             try:
@@ -1140,11 +1145,12 @@ def _build_partida_rows(item_summary: pd.DataFrame, loaded: dict, cutoff: date) 
                     if frequency == "D"
                     else calcular_curva_s_semanal(planned, actividad=activity)
                 )
-                pct_prog = _calcular_kpis_curva_s(curve, pd.DataFrame(), frequency, cutoff)["pct_prog"]
+                _k = _calcular_kpis_curva_s(curve, pd.DataFrame(), frequency, cutoff)
+                pct_prog, pct_cont = _k["pct_prog"], _k.get("pct_cont")
             except Exception:
                 pct_prog = None
         pct_real = float(item["pct_ejecutado"])
-        start, end = schedule.get(code, (pd.NaT, pd.NaT))
+        start, end, start_c, end_c = schedule.get(code, (pd.NaT, pd.NaT, pd.NaT, pd.NaT))
         name = str(item.get("assembly_description") or item.get("Nombre de tarea") or code)
         rows.append({
             "codigo": code,
@@ -1161,11 +1167,15 @@ def _build_partida_rows(item_summary: pd.DataFrame, loaded: dict, cutoff: date) 
             "estado": _partida_state(pct_real, pct_prog),
             "inicio": start,
             "fin": end,
+            "pct_cont": pct_cont,
+            "desvio_cont": None if pct_cont is None else pct_real - pct_cont,
+            "inicio_cont": start_c,
+            "fin_cont": end_c,
         })
     result = pd.DataFrame(rows, columns=columns)
-    for column in ("total", "ejecutada", "pct_real", "pct_prog", "desvio"):
+    for column in ("total", "ejecutada", "pct_real", "pct_prog", "desvio", "pct_cont", "desvio_cont"):
         result[column] = pd.to_numeric(result[column], errors="coerce")
-    for column in ("inicio", "fin"):
+    for column in ("inicio", "fin", "inicio_cont", "fin_cont"):
         result[column] = pd.to_datetime(result[column], errors="coerce")
     return result
 
@@ -2285,8 +2295,9 @@ def render_dashboard(
 #  INFORMES: detalle por partida de todos los módulos (sin Last Planner)
 # ════════════════════════════════════════════════════════════════════════════
 INFORME_NAV = "Informes"
-COLUMNAS_INFORME = ["Código", "Partida", "Estado", "Programado (%)", "Real (%)", "Desvío (%)",
-                    "Ejecutado", "Total", "Unidad", "Inicio", "Término"]
+COLUMNAS_INFORME = ["Código", "Partida", "Estado", "Prog. interno (%)", "Contractual (%)", "Real (%)",
+                    "Desvío prog. (%)", "Desvío contr. (%)", "Ejecutado", "Total", "Unidad",
+                    "Inicio", "Término", "Inicio contr.", "Término contr."]
 
 
 def _partidas_para_informe(cfg: dict, cutoff: date) -> tuple[pd.DataFrame, list[str]]:
@@ -2364,14 +2375,18 @@ def _tabla_informe(filas: pd.DataFrame) -> pd.DataFrame:
         "Código": vista["codigo"],
         "Partida": vista["corto"],
         "Estado": vista["estado"].map(ESTADO_NOMBRE),
-        "Programado (%)": vista["pct_prog"],
+        "Prog. interno (%)": vista["pct_prog"],
+        "Contractual (%)": vista["pct_cont"],
         "Real (%)": vista["pct_real"],
-        "Desvío (%)": vista["desvio"],
+        "Desvío prog. (%)": vista["desvio"],
+        "Desvío contr. (%)": vista["desvio_cont"],
         "Ejecutado": vista["ejecutada"],
         "Total": vista["total"],
         "Unidad": vista["unidad"].replace({"kg": "Kg"}),
         "Inicio": vista["inicio"].dt.strftime("%d-%m-%Y"),
         "Término": vista["fin"].dt.strftime("%d-%m-%Y"),
+        "Inicio contr.": vista["inicio_cont"].dt.strftime("%d-%m-%Y"),
+        "Término contr.": vista["fin_cont"].dt.strftime("%d-%m-%Y"),
     })
 
 
@@ -2388,6 +2403,7 @@ def _resumen_modulo(nombre: str, filas: pd.DataFrame) -> dict:
         "Sin dato real": int(cuentas.get("nodata", 0)),
         "Real prom. simple (%)": round(float(filas["pct_real"].mean()), 1) if len(filas) and filas["pct_real"].notna().any() else None,
         "Programado prom. simple (%)": round(float(filas["pct_prog"].mean()), 1) if filas["pct_prog"].notna().any() else None,
+        "Contractual prom. simple (%)": round(float(filas["pct_cont"].mean()), 1) if filas["pct_cont"].notna().any() else None,
     }
 
 
@@ -2455,7 +2471,7 @@ def _informe_pdf(datos: dict[str, pd.DataFrame], cutoff: date) -> bytes:
         historia.append(tabla)
     historia.append(PageBreak())
 
-    anchos = [78, 250, 64, 52, 46, 52, 52, 52, 38, 56, 56]  # suma = ancho útil de la página horizontal
+    anchos = [74, 142, 48, 38, 38, 36, 38, 38, 44, 44, 28, 52, 52, 52, 52]  # suma = ancho útil de la página horizontal
     for nombre, filas in datos.items():
         historia.append(Paragraph(escape(nombre), estilos["Heading2"]))
         tabla_df = _tabla_informe(filas)
@@ -2465,14 +2481,18 @@ def _informe_pdf(datos: dict[str, pd.DataFrame], cutoff: date) -> bytes:
                 Paragraph(escape(str(fila["Código"])), celda),
                 Paragraph(escape(str(fila["Partida"])), celda),
                 Paragraph(escape(str(fila["Estado"])), celda),
-                Paragraph(_num(fila["Programado (%)"]), celda),
+                Paragraph(_num(fila["Prog. interno (%)"]), celda),
+                Paragraph(_num(fila["Contractual (%)"]), celda),
                 Paragraph(_num(fila["Real (%)"]), celda),
-                Paragraph(_num(fila["Desvío (%)"]), celda),
+                Paragraph(_num(fila["Desvío prog. (%)"]), celda),
+                Paragraph(_num(fila["Desvío contr. (%)"]), celda),
                 Paragraph(_num(fila["Ejecutado"], 2), celda),
                 Paragraph(_num(fila["Total"], 2), celda),
                 Paragraph(escape(str(fila["Unidad"])), celda),
                 Paragraph(escape(str(fila["Inicio"])) if pd.notna(fila["Inicio"]) else "—", celda),
                 Paragraph(escape(str(fila["Término"])) if pd.notna(fila["Término"]) else "—", celda),
+                Paragraph(escape(str(fila["Inicio contr."])) if pd.notna(fila["Inicio contr."]) else "—", celda),
+                Paragraph(escape(str(fila["Término contr."])) if pd.notna(fila["Término contr."]) else "—", celda),
             ])
         tabla = Table(filas_pdf, colWidths=anchos, repeatRows=1)
         tabla.setStyle(_estilo_tabla())
