@@ -151,6 +151,11 @@ st.markdown(
     .kpi .l {font-size:.8rem; color:var(--ink2);}
     .kpi .v {font-size:1.7rem; font-weight:600; line-height:1.15; margin-top:.1rem; letter-spacing:-.01em;}
     .kpi .v small {font-size:.9rem; font-weight:500; color:var(--ink2); margin-left:3px; letter-spacing:0;}
+    .kpi .kdiv {border-top:1px solid var(--line); margin-top:.6rem; padding-top:.6rem;}
+    .kpi .kdiv .l {font-size:.8rem; color:var(--ink2);}
+    .kpi .kdiv .v {font-size:1.7rem; font-weight:600; line-height:1.15; margin-top:.1rem; letter-spacing:-.01em;}
+    .kpi .kdiv .v small {font-size:.9rem; font-weight:500; color:var(--ink2); margin-left:3px;}
+    .kpi .kdiv .s {font-size:.85rem; color:var(--ink2); margin-top:.1rem;}
     .kpi .s {font-size:.85rem; color:var(--ink2); margin-top:.1rem;}
     @media (max-width:1180px) {
         .kpis:not(.kpis3) {grid-template-columns:repeat(2,minmax(0,1fr));}
@@ -1397,13 +1402,25 @@ def _kpi_strip(bundle: dict, rows: pd.DataFrame) -> str:
     cont_cells = []
     if pct_cont is not None:
         dev_cont = (pct_real - pct_cont) if pct_real is not None else None
-        sub_cont = f'{_fmt(qty["cont"], 0)} {_esc(unit)}'
-        if dev_cont is not None:
-            sub_cont += (f' · <span style="color:{_dev_color(dev_cont)}">'
-                         f'real vs contractual {_fmt(dev_cont, 1, signed=True)} %</span>')
         cont_cells.append(_kpi_cell(
-            "Contractual a la fecha", _fmt(pct_cont), "%", sub_cont, color="var(--cont)",
+            "Contractual a la fecha", _fmt(pct_cont), "%", f'{_fmt(qty["cont"], 0)} {_esc(unit)}', color="var(--cont)",
             tip="Avance que la obra debería llevar al corte según las metas contractuales del Excel, ponderado por cantidad."))
+    dev_cont_extra = ""
+    if pct_cont is not None and dev_cont is not None:
+        status_c = _status_of(dev_cont)
+        pill_c = {
+            "late": '<span class="pill s-late"><span class="sw"></span>Atrasado</span>',
+            "ahead": '<span class="pill s-ok"><span class="sw"></span>Adelantado</span>',
+            "ok": '<span class="pill s-ok"><span class="sw"></span>En plazo</span>',
+        }.get(status_c, "")
+        dev_cont_qty = qty["real"] - qty["cont"]
+        color_c = _dev_color(dev_cont)
+        dev_cont_extra = (
+            '<div class="kdiv"><div class="l">Desvío vs contractual</div>'
+            f'<div class="v" style="color:{color_c}">{_fmt(dev_cont, 1, signed=True)}<small>%</small></div>'
+            f'<div class="s">{pill_c} <span style="color:{color_c}">'
+            f'{_fmt(dev_cont_qty, 0, signed=True)} {_esc(unit)}</span></div></div>'
+        )
     cells = [
         _kpi_cell("Programado a la fecha", _fmt(pct_prog), "%", f'{_fmt(qty["prog"], 0)} {_esc(unit)}',
                   tip="Avance que la obra debería llevar al corte según el Excel programado, ponderado por cantidad."),
@@ -1411,7 +1428,8 @@ def _kpi_strip(bundle: dict, rows: pd.DataFrame) -> str:
         _kpi_cell("Real ejecutado", _fmt(pct_real), "%", f'{_fmt(qty["real"], 0)} {_esc(unit)}', color="var(--real)",
                   tip="Avance medido en el modelo BIM al corte, ponderado por cantidad."),
         _kpi_cell("Desvío", _fmt(deviation, 1, signed=True), "%", f"{pill} {dev_qty}", color=_dev_color(deviation),
-                  tip="Real menos programado, en %. Negativo indica atraso, positivo indica adelanto."),
+                  tip="Real menos programado, en %. Negativo indica atraso, positivo indica adelanto.",
+                  extra=dev_cont_extra),
         _kpi_cell("Partidas por estado", str(len(rows)), "partidas", "", tip=TIP_ESTADOS, tip_end=True,
                   extra=_stack_html(rows)),
         _kpi_cell("Alcance", _fmt(qty["total"], 0), unit, f'{qty["n"]} {"partida" if qty["n"] == 1 else "partidas"} en la vista',
