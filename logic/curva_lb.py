@@ -248,7 +248,7 @@ def grafico_curva_lb_plotly(base: dict, modo: str = "sem", df_cantidades: pd.Dat
             f"<b>Semana {w['n']}</b> · {_fd(w['ini'])} → {_fd(w['fin'])}<br>"
             f"Programado: {_f2(w['prog'])} %<br>"
             f"Real: {_f2(w['ev']) + ' %' if w['ev'] is not None else '—'}"
-            + (f"<br>Desfase: {w['ev'] - w['prog']:+.2f} pts" if w["ev"] is not None else "")
+            + (f"<br>Desfase: {w['ev'] - w['prog']:+.2f} %" if w["ev"] is not None else "")
         ) for w in S}
         k_corte = S[K["sem_idx"]]["label"]
         k_ev = S[K["sem_ev_idx"]]["label"] if K.get("sem_ev_idx") is not None else None
@@ -264,7 +264,7 @@ def grafico_curva_lb_plotly(base: dict, modo: str = "sem", df_cantidades: pd.Dat
         hov_m = {f: (
             f"<b>{_fdl(f)}</b><br>Programado: {_f2(prog_m[f])} %<br>"
             f"Real: {_f2(ev_m[f]) + ' %' if ev_m[f] is not None else '— (sin ejecución registrada)'}"
-            + (f"<br>Desfase: {ev_m[f] - prog_m[f]:+.2f} pts" if ev_m[f] is not None else "")
+            + (f"<br>Desfase: {ev_m[f] - prog_m[f]:+.2f} %" if ev_m[f] is not None else "")
         ) for f in keys_curva}
         k_corte = keys_curva[K["i_corte"]]
         k_ev = keys_curva[K["i_ev"]] if K.get("i_ev") is not None else None
@@ -375,14 +375,7 @@ def grafico_curva_lb_plotly(base: dict, modo: str = "sem", df_cantidades: pd.Dat
                       secondary_y=False)
 
     # ── línea de corte ────────────────────────────────────────────────────
-    if sem:
-        w = S[K["sem_idx"]]
-        txt = f"CORTE · {k_corte} ({_fd(w['ini'])} → {_fd(w['fin'])})"
-    else:
-        txt = f"CORTE · {_fdl(k_corte)}"
     fig.add_shape(type="line", x0=k_corte, x1=k_corte, y0=0, y1=100, line=dict(color=C_CORTE, width=1.6, dash="dash"))
-    fig.add_annotation(x=k_corte, y=100, text=f"<b>{txt}</b>", showarrow=False, xanchor="right",
-                       yanchor="bottom", font=dict(color=C_CORTE, size=10), xshift=-6)
     if not sem and k_ev is not None and k_ev != k_corte:
         fig.add_shape(type="line", x0=k_ev, x1=k_ev, y0=0, y1=100, line=dict(color=C_REAL, width=1, dash="dot"))
         fig.add_annotation(x=k_ev, y=4, text=f"real hasta {_fd(k_ev)}", showarrow=False, xanchor="right",
@@ -394,8 +387,7 @@ def grafico_curva_lb_plotly(base: dict, modo: str = "sem", df_cantidades: pd.Dat
     for xx, v, col, pos in puntos:
         if v is None:
             continue
-        fig.add_trace(go.Scatter(x=[xx], y=[v], mode="markers+text", text=[f"<b>{v:.1f}%</b>"],
-                                 textposition=pos, textfont=dict(color=col, size=11),
+        fig.add_trace(go.Scatter(x=[xx], y=[v], mode="markers",
                                  marker=dict(size=10, color=col, line=dict(color="white", width=1.6)),
                                  showlegend=False, hoverinfo="skip"), secondary_y=False)
 
@@ -409,7 +401,7 @@ def grafico_curva_lb_plotly(base: dict, modo: str = "sem", df_cantidades: pd.Dat
         fig.add_annotation(
             xref="paper", yref="paper", x=0.01, y=0.98, xanchor="left", yanchor="top", showarrow=False,
             align="center", bordercolor=dcol, borderwidth=2, borderpad=6, bgcolor="rgba(255,255,255,.95)",
-            text=f"<b>Desfase {ref}: {d:+.2f} pts</b><br><span style='font-size:10px'>{cuerpo}</span>",
+            text=f"<b>Desfase {ref}: {d:+.2f} %</b><br><span style='font-size:10px'>{cuerpo}</span>",
             font=dict(color=dcol, size=13))
 
     _apply_plotly_layout(fig, titulo or f"Avance físico · Curva S · {'Semanal' if sem else 'Diario'}")
