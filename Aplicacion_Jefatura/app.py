@@ -2408,11 +2408,9 @@ def _resumen_modulo(nombre: str, filas: pd.DataFrame) -> dict:
 
 
 def _informe_excel(datos: dict[str, pd.DataFrame]) -> bytes:
-    """Un libro: hoja 'Resumen' y una hoja por módulo con el detalle de partidas."""
+    """Un libro con una hoja por módulo con el detalle de partidas."""
     buffer = io.BytesIO()
-    resumen = pd.DataFrame([_resumen_modulo(nombre, filas) for nombre, filas in datos.items()])
     with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
-        resumen.to_excel(writer, sheet_name="Resumen", index=False)
         for nombre, filas in datos.items():
             _tabla_informe(filas).to_excel(writer, sheet_name=nombre[:31], index=False)
         for hoja in writer.book.worksheets:
@@ -2437,7 +2435,8 @@ def _informe_pdf(datos: dict[str, pd.DataFrame], cutoff: date) -> bytes:
 
     estilos = getSampleStyleSheet()
     celda = ParagraphStyle("celda", parent=estilos["BodyText"], fontSize=7, leading=8.5)
-    cabecera = ParagraphStyle("cabecera", parent=celda, textColor=colors.white, fontName="Helvetica-Bold")
+    cabecera = ParagraphStyle("cabecera", parent=celda, textColor=colors.white, fontName="Helvetica-Bold",
+                              fontSize=6, leading=7)
     buffer = io.BytesIO()
     doc = SimpleDocTemplate(buffer, pagesize=landscape(A4), leftMargin=24, rightMargin=24,
                             topMargin=28, bottomMargin=28, title="Informe consolidado de seguimiento por partida")
@@ -2452,30 +2451,23 @@ def _informe_pdf(datos: dict[str, pd.DataFrame], cutoff: date) -> bytes:
             ("GRID", (0, 0), (-1, -1), 0.25, colors.HexColor("#E4E8F2")),
             ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F7F9FC")]),
             ("TOPPADDING", (0, 0), (-1, -1), 2), ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
+            ("LEFTPADDING", (0, 0), (-1, -1), 3), ("RIGHTPADDING", (0, 0), (-1, -1), 3),
         ])
 
     historia = [
-        Paragraph("Informe consolidado de seguimiento por partida", estilos["Title"]),
+        Paragraph("Informe consolidado de seguimiento por partida", estilos["Heading1"]),
         Paragraph(f"Corte al {cutoff:%d-%m-%Y} · Boulevard Gastronómico Mall Plaza El Trébol", estilos["Normal"]),
-        Spacer(1, 10),
-        Paragraph("Resumen por módulo", estilos["Heading2"]),
+        Spacer(1, 8),
     ]
-    resumen = [_resumen_modulo(nombre, filas) for nombre, filas in datos.items()]
-    if resumen:
-        encabezado = list(resumen[0].keys())
-        cuerpo = [[escape(str(v)) if isinstance(v, str) else _num(v, 0) if isinstance(v, int) else _num(v)
-                   for v in fila.values()] for fila in resumen]
-        tabla = Table([[Paragraph(e, cabecera) for e in encabezado]] + [[Paragraph(str(c), celda) for c in f] for f in cuerpo],
-                      repeatRows=1)
-        tabla.setStyle(_estilo_tabla())
-        historia.append(tabla)
-    historia.append(PageBreak())
 
-    anchos = [74, 142, 48, 38, 38, 36, 38, 38, 44, 44, 28, 52, 52, 52, 52]  # suma = ancho útil de la página horizontal
+    anchos = [74, 132, 46, 40, 40, 30, 40, 40, 44, 44, 34, 52, 52, 52, 52]  # suma = ancho útil de la página horizontal
     for nombre, filas in datos.items():
         historia.append(Paragraph(escape(nombre), estilos["Heading2"]))
         tabla_df = _tabla_informe(filas)
-        filas_pdf = [[Paragraph(escape(c), cabecera) for c in COLUMNAS_INFORME]]
+        encabezados_pdf = ["Código", "Partida", "Estado", "Prog.<br/>interno (%)", "Contract.<br/>(%)", "Real<br/>(%)",
+                           "Desvío<br/>prog. (%)", "Desvío<br/>contr. (%)", "Ejecutado", "Total", "Unidad",
+                           "Inicio", "Término", "Inicio<br/>contr.", "Término<br/>contr."]
+        filas_pdf = [[Paragraph(c, cabecera) for c in encabezados_pdf]]
         for _, fila in tabla_df.iterrows():
             filas_pdf.append([
                 Paragraph(escape(str(fila["Código"])), celda),
