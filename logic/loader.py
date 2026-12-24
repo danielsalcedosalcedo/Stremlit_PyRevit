@@ -41,6 +41,8 @@ def load_datos_sheet(file) -> pd.DataFrame:
         # Normalizar fechas
         for col in df.columns:
             col_lower = col.lower()
+            if "contractual" in col_lower:
+                continue  # texto tipo 'lun 21-09-26'; se interpreta en processor
             if "comienzo" in col_lower or "fin" in col_lower:
                 df[col] = pd.to_datetime(df[col], errors="coerce")
 
