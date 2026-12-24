@@ -18,6 +18,7 @@ from logic.charts import C, _apply_plotly_layout
 
 C_PROG = "#2f6fd0"   # programado (Excel)
 C_REAL = "#c0392b"   # real / ejecutado (PyRevit)
+C_CONT = "#e67e22"   # meta contractual
 C_CORTE = "#0ea5e9"
 _MES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"]
 _MES_IDX = {m: i + 1 for i, m in enumerate(_MES)} | {"set": 9}
@@ -121,6 +122,7 @@ def construir_base_curva(df_sem: pd.DataFrame | None, df_dia: pd.DataFrame | Non
         filas, prev_p, prev_e = [], 0.0, 0.0
         for (_, w), (ini, fin) in zip(df_sem.iterrows(), fechas):
             prog = float(w["acumulado"])
+            cont = float(w["contractual"]) if "contractual" in df_sem.columns and pd.notna(w["contractual"]) else None
             ev = None
             if tiene_real and ini is not None and ini <= ultimo_ev:
                 ev = ev_a(min(fin, ultimo_ev))
@@ -130,6 +132,7 @@ def construir_base_curva(df_sem: pd.DataFrame | None, df_dia: pd.DataFrame | Non
             filas.append({
                 "n": int(n) if n else len(filas) + 1, "label": str(w["semana_label"]),
                 "ini": ini, "fin": fin, "prog": prog, "ev": ev, "pv": pv, "evS": evs,
+                "cont": cont,
             })
             prev_p = prog
             prev_e = ev if ev is not None else prev_e
@@ -143,6 +146,7 @@ def construir_base_curva(df_sem: pd.DataFrame | None, df_dia: pd.DataFrame | Non
             filas.append({
                 "n": u["n"] + 1, "label": f"S{u['n'] + 1:02d}", "ini": ini_x, "fin": fin_x,
                 "prog": u["prog"], "ev": ev_x, "pv": 0.0, "evS": ev_x - prev_e,
+                "cont": u.get("cont"),
             })
             prev_e = ev_x
         base["semanas"] = filas
@@ -170,16 +174,20 @@ def construir_base_curva(df_sem: pd.DataFrame | None, df_dia: pd.DataFrame | Non
         d = d.dropna(subset=["fecha"]).sort_values("fecha").reset_index(drop=True)
         fechas_d = list(d["fecha"])
         prog_d = [float(v) for v in d["acumulado"]]
+        cont_d = ([float(v) for v in d["contractual"]]
+                  if "contractual" in d.columns and d["contractual"].notna().any() else None)
         # Avance real posterior al fin del programado: se prolongan los días (programado plano)
         if tiene_real and fechas_d and fechas_d[-1] < ultimo_ev:
             extra = pd.date_range(fechas_d[-1] + pd.Timedelta(days=1), ultimo_ev, freq="D")
             fechas_d += list(extra)
             prog_d += [prog_d[-1]] * len(extra)
+            if cont_d is not None:
+                cont_d += [cont_d[-1]] * len(extra)
         ev_d = [ev_a(f) if (tiene_real and f <= ultimo_ev) else None for f in fechas_d]
         i_corte = max((i for i, f in enumerate(fechas_d) if f <= corte), default=0)
         i_ev = max((i for i, v in enumerate(ev_d) if v is not None), default=None)
         base["diario"] = {"fechas": fechas_d, "prog": prog_d,
-                          "ev": ev_d, "i_corte": i_corte, "i_ev": i_ev}
+                          "ev": ev_d, "i_corte": i_corte, "i_ev": i_ev, "cont": cont_d}
         cabo["i_corte"], cabo["i_ev"] = i_corte, i_ev
         cabo["prog_dia"] = base["diario"]["prog"][i_corte]
         if i_ev is not None:
@@ -263,8 +271,14 @@ def grafico_curva_lb_plotly(base: dict, modo: str = "sem", df_cantidades: pd.Dat
             fechas_barras = list(pd.to_datetime(barras[0]["periodos"], format="%d-%m-%Y", errors="coerce").normalize())
         x = sorted({*keys_curva, *[f for f in fechas_barras if not pd.isna(f)]})
 
+    if sem:
+        cont_m = {w["label"]: w.get("cont") for w in S}
+    else:
+        cont_m = dict(zip(keys_curva, D["cont"])) if D.get("cont") else {}
+    tiene_cont = any(v is not None for v in cont_m.values())
     prog = [prog_m.get(k) for k in x]
     ev = [ev_m.get(k) for k in x]
+    cont = [cont_m.get(k) for k in x]
 
     # ── cantidades por período (para barras, etiquetas y hover) ───────────
     cant = []  # [(barra, yp, yr)]
@@ -336,6 +350,15 @@ def grafico_curva_lb_plotly(base: dict, modo: str = "sem", df_cantidades: pd.Dat
                              textposition="top left", textfont=dict(color=C_PROG, size=9),
                              hovertext=hover, hoverinfo="text"), secondary_y=False)
 
+    if tiene_cont:
+        fig.add_trace(go.Scatter(x=x, y=cont, name="Meta contractual · % acumulado", mode=mode_c,
+                                 line=dict(color=C_CONT, width=2.4 if sem else 2, dash="dash"),
+                                 marker=dict(size=5, symbol="diamond"), connectgaps=False,
+                                 text=_etq(cont) if etiquetas else None,
+                                 textposition="top center", textfont=dict(color=C_CONT, size=9),
+                                 hovertemplate="%{x}<br>Meta contractual: %{y:.2f} %<extra></extra>"),
+                      secondary_y=False)
+
     # ── línea de corte ────────────────────────────────────────────────────
     if sem:
         w = S[K["sem_idx"]]
@@ -392,6 +415,7 @@ def tabla_curva_lb(base: dict, modo: str = "sem") -> pd.DataFrame:
         return pd.DataFrame([{
             "Semana": w["label"], "Inicio": _fdl(w["ini"]), "Fin": _fdl(w["fin"]),
             "Programado %": round(w["prog"], 2), "Real %": None if w["ev"] is None else round(w["ev"], 2),
+            **({"Contractual %": round(w["cont"], 2)} if w.get("cont") is not None else {}),
         } for w in base["semanas"]])
     D = base["diario"]
     return pd.DataFrame({"Fecha": [_fdl(f) for f in D["fechas"]],
