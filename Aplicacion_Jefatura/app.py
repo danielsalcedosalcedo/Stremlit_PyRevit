@@ -1395,24 +1395,8 @@ def _kpi_strip(bundle: dict, rows: pd.DataFrame) -> str:
         _kpi_cell("Alcance", _fmt(qty["total"], 0), unit, f'{qty["n"]} {"partida" if qty["n"] == 1 else "partidas"} en la vista',
                   tip="Cantidad total BIM del alcance filtrado en la unidad elegida.", tip_end=True),
     ]
-    # Segunda fila: mismas magnitudes de avance y atraso, expresadas en la unidad de medida de la partida o vista.
-    if deviation is None:
-        dev_value, dev_sub, dev_color = "—", "Sin dato real para comparar", "var(--ink2)"
-    else:
-        dev_value = _fmt(qty["dev"], 2, signed=True)
-        dev_sub = {"late": "Atraso a la fecha", "ahead": "Adelanto a la fecha"}.get(status, "En plazo a la fecha")
-        dev_color = _dev_color(deviation)
-    qty_cells = [
-        _kpi_cell("Programado a la fecha · cantidad", _fmt(qty["prog"], 2), unit,
-                  "Avance programado en unidad de medida", tip="Cantidad total del alcance × % programado al corte."),
-        _kpi_cell("Real ejecutado · cantidad", _fmt(qty["real"], 2), unit,
-                  "Avance medido en el modelo BIM", color="var(--real)"),
-        _kpi_cell("Atraso / adelanto · cantidad", dev_value, unit, dev_sub, color=dev_color,
-                  tip="Cantidad real menos cantidad programada al corte, en la unidad de la partida.", tip_end=True),
-    ]
     return (
         f'<div class="kpis">{"".join(cells)}</div>'
-        f'<div class="kpis kpis3">{"".join(qty_cells)}</div>'
     )
 
 
