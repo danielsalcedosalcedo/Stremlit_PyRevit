@@ -89,7 +89,9 @@ def load_avance_semanal(file) -> dict:
                 actividades[current_act] = {
                     "item":      current_item,
                     "parcial":   [],
-                    "acumulado": []
+                    "acumulado": [],
+                    "contractual_parcial":   [],
+                    "contractual_acumulado": [],
                 }
 
             if current_act is None:
@@ -101,10 +103,12 @@ def load_avance_semanal(file) -> dict:
                 num = pd.to_numeric(v, errors="coerce")
                 vals.append(0.0 if pd.isna(num) else float(num))
 
-            if "parcial" in tipo.lower():
-                actividades[current_act]["parcial"] = vals
-            elif "acumulado" in tipo.lower():
-                actividades[current_act]["acumulado"] = vals
+            tl = tipo.lower()
+            pref = "contractual_" if "contractual" in tl else ""
+            if "parcial" in tl:
+                actividades[current_act][pref + "parcial"] = vals
+            elif "acumulado" in tl:
+                actividades[current_act][pref + "acumulado"] = vals
 
         return {"semanas": semanas_clean, "actividades": actividades}
     except Exception as e:
@@ -182,6 +186,8 @@ def load_avance_diario(file) -> dict:
                     ),
                     "parcial": [0.0] * len(fechas),
                     "acumulado": [0.0] * len(fechas),
+                    "contractual_parcial": [],
+                    "contractual_acumulado": [],
                 }
 
             if current_act is None or tipo_idx is None:
@@ -198,10 +204,11 @@ def load_avance_diario(file) -> dict:
                 number = pd.to_numeric(value, errors="coerce")
                 vals.append(0.0 if pd.isna(number) else float(number))
 
+            pref = "contractual_" if "contractual" in tipo else ""
             if "parcial" in tipo:
-                actividades[current_act]["parcial"] = vals
+                actividades[current_act][pref + "parcial"] = vals
             elif "acumulado" in tipo:
-                actividades[current_act]["acumulado"] = vals
+                actividades[current_act][pref + "acumulado"] = vals
 
         return {"fechas": fechas, "actividades": actividades}
     except Exception as e:
