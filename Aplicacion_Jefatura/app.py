@@ -464,6 +464,8 @@ def _build_weighted_global_curve(
         if choice["activity"] in planned_data["actividades"]
     }
     weighted_percent = pd.Series(0.0, index=range(len(curve)))
+    weighted_contract = pd.Series(0.0, index=range(len(curve)))
+    has_contract = False
     scheduled_bim = 0.0
     weighted_codes: set[str] = set()
     for activity_name, code_value in activity_codes.items():
@@ -478,11 +480,21 @@ def _build_weighted_global_curve(
             pd.Series(percentages, dtype="float64") * weight,
             fill_value=0.0,
         )
+        contract = planned_data["actividades"][activity_name].get("contractual_acumulado") or []
+        if len(contract) == len(curve):
+            has_contract = True
+            weighted_contract = weighted_contract.add(
+                pd.Series(contract, dtype="float64") * weight, fill_value=0.0,
+            )
         scheduled_bim += weight
         weighted_codes.add(code)
 
     curve["acumulado"] = (weighted_percent / total_bim).round(2)
     curve["parcial"] = curve["acumulado"].diff().fillna(curve["acumulado"])
+    if has_contract:
+        curve["contractual"] = (weighted_contract / total_bim).round(2)
+    else:
+        curve = curve.drop(columns=["contractual"], errors="ignore")
     return curve, total_bim, scheduled_bim
 
 
