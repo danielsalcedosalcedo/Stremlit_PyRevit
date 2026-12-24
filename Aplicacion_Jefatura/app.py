@@ -90,7 +90,7 @@ st.markdown(
     :root {
         --bg:#F1F3F6; --surface:#FFFFFF; --ink:#17212D; --ink2:#536172;
         --line:#D3DAE2; --line2:#B7C1CC; --grid:#E7EBF0;
-        --plan:#6C7B8E; --real:#0B6BB5;
+        --plan:#6C7B8E; --real:#0B6BB5; --cont:#E67E22;
         --ok:#2A7D4F; --risk:#A5620A; --late:#B42318; --sched:#6B7A8C;
         --nav:#0A2A62; --nav2:#123A80; --navink:#E8EEF8; --navmute:#9DB1D3; --navline:#26467F;
     }
@@ -146,6 +146,7 @@ st.markdown(
     .kpis {display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:1px; background:var(--line);
         border:1px solid var(--line); border-radius:3px; overflow:hidden; margin-bottom:.7rem;}
     .kpis.kpis3 {grid-template-columns:repeat(3,minmax(0,1fr));}
+    .kpis.kpis6 {grid-template-columns:repeat(6,minmax(0,1fr));}
     .kpi {background:var(--surface); padding:.75rem .9rem; min-width:0;}
     .kpi .l {font-size:.8rem; color:var(--ink2);}
     .kpi .v {font-size:1.7rem; font-weight:600; line-height:1.15; margin-top:.1rem; letter-spacing:-.01em;}
@@ -804,10 +805,17 @@ def _calcular_kpis_curva_s(
             pct_real = float(real_curve.iloc[-1]["pct_ejecutado_acum"])
 
     desviacion = (pct_real - pct_prog) if (pct_prog is not None and pct_real is not None) else None
+    pct_cont = None
+    if "contractual" in planned_curve.columns and planned_curve["contractual"].notna().any():
+        pct_cont = _calcular_kpis_curva_s(
+            planned_curve.assign(acumulado=planned_curve["contractual"]).drop(columns=["contractual"]),
+            pd.DataFrame(), frequency, cutoff,
+        )["pct_prog"]
     return {
         "pct_prog": pct_prog,
         "pct_real": pct_real,
         "desviacion": desviacion,
+        "pct_cont": pct_cont,
     }
 
 
@@ -1343,6 +1351,8 @@ def _curve_bundle(
     real_cant = float(sub_item["Cantidad ejecutada"].sum()) if not sub_item.empty else 0.0
     prog_pct = kpis.get("pct_prog") if kpis else None
     prog_cant = total_cant * (prog_pct / 100.0) if (prog_pct is not None and total_cant > 0) else 0.0
+    cont_pct = kpis.get("pct_cont") if kpis else None
+    cont_cant = total_cant * (cont_pct / 100.0) if (cont_pct is not None and total_cant > 0) else None
 
     bundle["lb"] = (
         {"base": lb_base, "mode": "sem" if frequency == "W" else "dia"} if lb_base is not None else None
@@ -1350,7 +1360,7 @@ def _curve_bundle(
     bundle["quantity_comparison"] = quantity_comparison
     bundle["qty"] = {
         "unit": unit_sym, "total": total_cant, "prog": prog_cant, "real": real_cant,
-        "dev": real_cant - prog_cant, "n": len(sub_model),
+        "dev": real_cant - prog_cant, "n": len(sub_model), "cont": cont_cant,
     }
     return bundle
 
@@ -1383,9 +1393,21 @@ def _kpi_strip(bundle: dict, rows: pd.DataFrame) -> str:
         f'<span style="color:{_dev_color(deviation)}">{_fmt(qty["dev"], 0, signed=True)} {_esc(unit)}</span>'
         if deviation is not None else ""
     )
+    pct_cont = kpis.get("pct_cont")
+    cont_cells = []
+    if pct_cont is not None:
+        dev_cont = (pct_real - pct_cont) if pct_real is not None else None
+        sub_cont = f'{_fmt(qty["cont"], 0)} {_esc(unit)}'
+        if dev_cont is not None:
+            sub_cont += (f' · <span style="color:{_dev_color(dev_cont)}">'
+                         f'real vs contractual {_fmt(dev_cont, 1, signed=True)} %</span>')
+        cont_cells.append(_kpi_cell(
+            "Contractual a la fecha", _fmt(pct_cont), "%", sub_cont, color="var(--cont)",
+            tip="Avance que la obra debería llevar al corte según las metas contractuales del Excel, ponderado por cantidad."))
     cells = [
         _kpi_cell("Programado a la fecha", _fmt(pct_prog), "%", f'{_fmt(qty["prog"], 0)} {_esc(unit)}',
                   tip="Avance que la obra debería llevar al corte según el Excel programado, ponderado por cantidad."),
+        *cont_cells,
         _kpi_cell("Real ejecutado", _fmt(pct_real), "%", f'{_fmt(qty["real"], 0)} {_esc(unit)}', color="var(--real)",
                   tip="Avance medido en el modelo BIM al corte, ponderado por cantidad."),
         _kpi_cell("Desvío", _fmt(deviation, 1, signed=True), "%", f"{pill} {dev_qty}", color=_dev_color(deviation),
@@ -1396,7 +1418,7 @@ def _kpi_strip(bundle: dict, rows: pd.DataFrame) -> str:
                   tip="Cantidad total BIM del alcance filtrado en la unidad elegida.", tip_end=True),
     ]
     return (
-        f'<div class="kpis">{"".join(cells)}</div>'
+        f'<div class="kpis{" kpis6" if cont_cells else ""}">{"".join(cells)}</div>'
     )
 
 
