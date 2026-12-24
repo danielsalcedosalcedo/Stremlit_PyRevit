@@ -1291,6 +1291,8 @@ def _curve_bundle(
             ]
             if not schedule_row.empty:
                 row = schedule_row.iloc[0]
+                details["inicio_contractual"] = row.get("Inicio Contractual")
+                details["fin_contractual"] = row.get("Fin Contractual")
                 if pd.isna(details.get("inicio")):
                     details["inicio"] = row.get("Comienzo")
                 if pd.isna(details.get("dias")):
