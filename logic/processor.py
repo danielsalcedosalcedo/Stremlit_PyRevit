@@ -400,6 +400,23 @@ def calcular_cantidad_referencia_pyrevit(df_pyrevit: pd.DataFrame) -> float:
     return float(pd.to_numeric(df_pyrevit[col_qty], errors="coerce").fillna(0).sum())
 
 
+def _parse_fecha_contractual(value) -> pd.Timestamp:
+    """Acepta fechas reales o texto tipo 'lun 21-09-26' (día-mes-año de 2 dígitos)."""
+    if value is None or (not isinstance(value, str) and pd.isna(value)):
+        return pd.NaT
+    if isinstance(value, str):
+        m = re.search(r"(\d{1,2})-(\d{1,2})-(\d{2,4})", value)
+        if not m:
+            return pd.NaT
+        d, mo, y = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        y += 2000 if y < 100 else 0
+        try:
+            return pd.Timestamp(year=y, month=mo, day=d)
+        except ValueError:
+            return pd.NaT
+    return pd.to_datetime(value, errors="coerce")
+
+
 def calcular_comparativo_cantidades_periodo(
     planned_curve: pd.DataFrame,
     real_curve: pd.DataFrame,
@@ -416,6 +433,7 @@ def calcular_comparativo_cantidades_periodo(
         return pd.DataFrame()
 
     scheduled_days_by_code: dict[str, list[pd.Timestamp]] = {}
+    contract_days_by_code: dict[str, list[pd.Timestamp]] = {}
     chart_start = pd.Timestamp("2026-08-24")
     for name, details in actividades_programadas.items():
         if actividad and name != actividad:
@@ -424,6 +442,13 @@ def calcular_comparativo_cantidades_periodo(
         code = str(codigos_actividad.get(name) or details.get("item") or "").strip()
         if not code:
             continue
+
+        c_start = _parse_fecha_contractual(details.get("inicio_contractual"))
+        c_end = _parse_fecha_contractual(details.get("fin_contractual"))
+        if pd.notna(c_start) and pd.notna(c_end) and c_end >= c_start:
+            contract_days_by_code.setdefault(code, []).extend(
+                pd.bdate_range(start=c_start.normalize(), end=c_end.normalize()).tolist()
+            )
 
         start = pd.to_datetime(details.get("inicio"), errors="coerce")
         duration_value = pd.to_numeric(details.get("dias"), errors="coerce")
@@ -437,6 +462,7 @@ def calcular_comparativo_cantidades_periodo(
         scheduled_days_by_code.setdefault(code, []).extend(workdays.tolist())
 
     planned_by_date: dict[pd.Timestamp, dict[str, float]] = {}
+    contract_by_date: dict[pd.Timestamp, dict[str, float]] = {}
     if "assembly_code" in df_pyrevit.columns:
         assembly_codes = df_pyrevit["assembly_code"].astype(str).str.strip()
         for code, workdays in scheduled_days_by_code.items():
@@ -460,6 +486,27 @@ def calcular_comparativo_cantidades_periodo(
                 day_values[quantity_unit] = (
                     day_values.get(quantity_unit, 0.0) + quantity_per_day
                 )
+
+        # Meta contractual: misma cantidad BIM repartida entre los días hábiles
+        # entre "Inicio Contractual" y "Fin Contractual".
+        for code, workdays in contract_days_by_code.items():
+            matching_elements = df_pyrevit.loc[assembly_codes == code]
+            if matching_elements.empty or not workdays:
+                continue
+            item_unit = unidad or detectar_unidad_pyrevit(matching_elements)
+            if item_unit not in {"m2", "m3", "ml", "kg", "unid"}:
+                continue
+            quantity_unit = "unidades" if item_unit == "unid" else item_unit
+            quantity_total = float(
+                extraer_cantidad_pyrevit(matching_elements, item_unit).sum()
+            )
+            quantity_per_day = quantity_total / len(workdays)
+            for workday in workdays:
+                day = pd.Timestamp(workday).normalize()
+                if day < chart_start:
+                    continue
+                day_values = contract_by_date.setdefault(day, {})
+                day_values[quantity_unit] = day_values.get(quantity_unit, 0.0) + quantity_per_day
 
     real_by_date: dict[pd.Timestamp, dict[str, float]] = {}
     if unidad in {"m2", "m3", "ml", "kg", "unid"}:
@@ -489,11 +536,13 @@ def calcular_comparativo_cantidades_periodo(
         )
         all_dates = [period_start, planned_dates.max().normalize()]
         all_dates.extend(real_by_date)
+        all_dates.extend(contract_by_date)
         period_end = max(all_dates)
         periods = pd.date_range(period_start, period_end, freq="D")
         period_labels = periods.strftime("%d-%m-%Y")
         period_planned = [planned_by_date.get(period, {}) for period in periods]
         period_actual = [real_by_date.get(period, {}) for period in periods]
+        period_contract = [contract_by_date.get(period, {}) for period in periods]
     else:
         months = {
             "ene": 1, "feb": 2, "mar": 3, "abr": 4, "may": 5, "jun": 6,
@@ -553,7 +602,7 @@ def calcular_comparativo_cantidades_periodo(
         actual_starts = list(actual_by_start)
         planned_starts = [
             (day - pd.Timedelta(days=day.weekday())).normalize()
-            for day in planned_by_date
+            for day in [*planned_by_date, *contract_by_date]
         ]
         fixed_start = pd.Timestamp("2026-08-24")
         fixed_week_start = (
@@ -579,6 +628,7 @@ def calcular_comparativo_cantidades_periodo(
         period_labels = []
         period_planned = []
         period_actual = []
+        period_contract = []
         for week_start in week_starts:
             period_end = week_start + pd.Timedelta(days=6)
             label = labels_by_start.get(week_start)
@@ -600,11 +650,17 @@ def calcular_comparativo_cantidades_periodo(
                     for unit, quantity in quantities.items():
                         week_planned[unit] = week_planned.get(unit, 0.0) + quantity
             period_planned.append(week_planned)
+            week_contract: dict[str, float] = {}
+            for day, quantities in contract_by_date.items():
+                if week_start <= day <= period_end:
+                    for unit, quantity in quantities.items():
+                        week_contract[unit] = week_contract.get(unit, 0.0) + quantity
+            period_contract.append(week_contract)
             period_actual.append(actual_by_start.get(week_start, {}))
 
     units = sorted({
         unit
-        for values in [*period_planned, *period_actual]
+        for values in [*period_planned, *period_actual, *period_contract]
         for unit in values
     })
     result = pd.DataFrame({"periodo": period_labels})
@@ -615,6 +671,10 @@ def calcular_comparativo_cantidades_periodo(
         result[f"cantidad_real_{unit}"] = [
             quantities.get(unit, 0.0) for quantities in period_actual
         ]
+        if contract_by_date:
+            result[f"cantidad_contractual_{unit}"] = [
+                quantities.get(unit, 0.0) for quantities in period_contract
+            ]
     result.attrs["unidades"] = {
         unit: unit_labels[unit] for unit in units
     }
