@@ -12,6 +12,22 @@ import numpy as np
 # CURVAS S DESDE EXCEL
 # ─────────────────────────────────────────────────────────────────────────────
 
+def _agregar_contractual(df: pd.DataFrame, valores) -> None:
+    """Agrega la columna 'contractual' (meta contractual acumulada %) si hay datos."""
+    if valores is not None and len(valores) == len(df) and any(v for v in valores):
+        df["contractual"] = [float(v) for v in valores]
+
+
+def _promedio_contractual(actividades: dict, raices: list, n: int):
+    """Promedio de la meta contractual acumulada de las actividades raíz (None si no hay)."""
+    series = [
+        np.array(actividades[a]["contractual_acumulado"], dtype=float)
+        for a in raices
+        if a in actividades and len(actividades[a].get("contractual_acumulado") or []) == n
+    ]
+    return np.mean(series, axis=0).tolist() if series else None
+
+
 def calcular_curva_s_semanal(datos_semanal: dict, actividad: str = None) -> pd.DataFrame:
     """
     Curva S semanal desde la hoja 'Avance Semanal' del Excel.
@@ -28,6 +44,7 @@ def calcular_curva_s_semanal(datos_semanal: dict, actividad: str = None) -> pd.D
             "parcial":   d.get("parcial",   [0] * len(semanas)),
             "acumulado": d.get("acumulado", [0] * len(semanas)),
         })
+        _agregar_contractual(df, d.get("contractual_acumulado"))
     else:
         raices = _filtrar_actividades_raiz(list(actividades.keys()))
         acum_sum = np.zeros(len(semanas))
@@ -44,6 +61,7 @@ def calcular_curva_s_semanal(datos_semanal: dict, actividad: str = None) -> pd.D
             "parcial":   [0] * len(semanas),
             "acumulado": promedio.tolist(),
         })
+        _agregar_contractual(df, _promedio_contractual(actividades, raices, len(semanas)))
 
     df["semana_label"] = df["semana"].apply(lambda s: str(s).split("\n")[0])
     df["semana_rango"] = df["semana"].apply(
@@ -67,6 +85,7 @@ def calcular_curva_s_diaria(datos_diario: dict, actividad: str = None) -> pd.Dat
             "parcial":   d.get("parcial",   [0] * len(fechas)),
             "acumulado": d.get("acumulado", [0] * len(fechas)),
         })
+        _agregar_contractual(df, d.get("contractual_acumulado"))
     else:
         raices = _filtrar_actividades_raiz(list(actividades.keys()))
         acum_sum = np.zeros(len(fechas))
@@ -83,6 +102,7 @@ def calcular_curva_s_diaria(datos_diario: dict, actividad: str = None) -> pd.Dat
             "parcial":   [0] * len(fechas),
             "acumulado": promedio.tolist(),
         })
+        _agregar_contractual(df, _promedio_contractual(actividades, raices, len(fechas)))
 
     df["fecha"] = pd.to_datetime(df["fecha"], errors="coerce")
     return df
