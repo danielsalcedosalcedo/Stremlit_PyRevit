@@ -1427,7 +1427,7 @@ def _kpi_strip(bundle: dict, rows: pd.DataFrame) -> str:
         *cont_cells,
         _kpi_cell("Real ejecutado", _fmt(pct_real), "%", f'{_fmt(qty["real"], 0)} {_esc(unit)}', color="var(--real)",
                   tip="Avance medido en el modelo BIM al corte, ponderado por cantidad."),
-        _kpi_cell("Desvío", _fmt(deviation, 1, signed=True), "%", f"{pill} {dev_qty}", color=_dev_color(deviation),
+        _kpi_cell("Desvío vs programa interno" if dev_cont_extra else "Desvío", _fmt(deviation, 1, signed=True), "%", f"{pill} {dev_qty}", color=_dev_color(deviation),
                   tip="Real menos programado, en %. Negativo indica atraso, positivo indica adelanto.",
                   extra=dev_cont_extra),
         _kpi_cell("Partidas por estado", str(len(rows)), "partidas", "", tip=TIP_ESTADOS, tip_end=True,
