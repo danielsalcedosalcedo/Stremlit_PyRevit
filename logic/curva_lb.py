@@ -218,7 +218,9 @@ def _barras_cantidad(df_cant: pd.DataFrame | None) -> list[dict]:
             continue
         out.append({"unidad": u, "etiqueta": etiquetas.get(u, u),
                     "periodos": list(df_cant["periodo"]),
-                    "prog": list(df_cant[col]), "real": list(df_cant[f"cantidad_real_{u}"])})
+                    "prog": list(df_cant[col]), "real": list(df_cant[f"cantidad_real_{u}"]),
+                    "cont": (list(df_cant[f"cantidad_contractual_{u}"])
+                             if f"cantidad_contractual_{u}" in df_cant.columns else None)})
     return out
 
 
@@ -286,10 +288,13 @@ def grafico_curva_lb_plotly(base: dict, modo: str = "sem", df_cantidades: pd.Dat
         if sem:
             pm = {str(p): v for p, v in zip(b["periodos"], b["prog"])}
             rm = {str(p): v for p, v in zip(b["periodos"], b["real"])}
+            cm = {str(p): v for p, v in zip(b["periodos"], b["cont"])} if b["cont"] else {}
         else:
             ks = pd.to_datetime(b["periodos"], format="%d-%m-%Y", errors="coerce").normalize()
             pm, rm = dict(zip(ks, b["prog"])), dict(zip(ks, b["real"]))
-        cant.append((b, [pm.get(k) for k in x], [rm.get(k) for k in x]))
+            cm = dict(zip(ks, b["cont"])) if b["cont"] else {}
+        cant.append((b, [pm.get(k) for k in x], [rm.get(k) for k in x],
+                     [cm.get(k) for k in x] if b["cont"] else None))
 
     def _fq(v):
         return "—" if v is None or pd.isna(v) else f"{v:,.2f}"
@@ -297,16 +302,19 @@ def grafico_curva_lb_plotly(base: dict, modo: str = "sem", df_cantidades: pd.Dat
     hover = []
     for i, k in enumerate(x):
         h = hov_m.get(k) or (f"<b>{k}</b>" if sem else f"<b>{_fdl(k)}</b>")
-        for b, yp, yr in cant:
+        for b, yp, yr, yc in cant:
             h += (f"<br>Cantidad programada: {_fq(yp[i])} {b['etiqueta']}"
                   f"<br>Cantidad real: {_fq(yr[i])} {b['etiqueta']}")
+            if yc is not None:
+                h += f"<br>Cantidad contractual: {_fq(yc[i])} {b['etiqueta']}"
         hover.append(h)
 
     # ── barras de cantidad (eje derecho, ocupan el tercio inferior) ───────
     if barras:
         bmax = 0.0
-        for b, yp, yr in cant:
-            bmax = max(bmax, max([v or 0 for v in yp] + [v or 0 for v in yr] + [0]))
+        for b, yp, yr, yc in cant:
+            bmax = max(bmax, max([v or 0 for v in yp] + [v or 0 for v in yr]
+                                 + [v or 0 for v in (yc or [])] + [0]))
             lp = [f"{v:,.0f}" if v else "" for v in yp] if etiquetas else None
             lr = [f"{v:,.0f}" if v else "" for v in yr] if etiquetas else None
             fig.add_trace(go.Bar(x=x, y=yp, name=f"Cantidad programada · {b['etiqueta']}", marker_color=C_PROG,
@@ -319,6 +327,13 @@ def grafico_curva_lb_plotly(base: dict, modo: str = "sem", df_cantidades: pd.Dat
                                  textfont=dict(color=C_REAL, size=9), cliponaxis=False,
                                  hovertext=hover, hoverinfo="text"),
                           secondary_y=True)
+            if yc is not None:
+                lc = [f"{v:,.0f}" if v else "" for v in yc] if etiquetas else None
+                fig.add_trace(go.Bar(x=x, y=yc, name=f"Cantidad contractual · {b['etiqueta']}", marker_color=C_CONT,
+                                     opacity=.55, offsetgroup=f"c{b['unidad']}", text=lc, textposition="outside",
+                                     textfont=dict(color=C_CONT, size=9), cliponaxis=False,
+                                     hovertext=hover, hoverinfo="text"),
+                              secondary_y=True)
         bmax = (bmax * 1.15) or 1.0
         ticks = [round(bmax * i / 3, 2) for i in range(4)]
         fig.update_yaxes(range=[0, bmax / 0.32], tickvals=ticks, ticktext=[f"{t:,.0f}" for t in ticks],
